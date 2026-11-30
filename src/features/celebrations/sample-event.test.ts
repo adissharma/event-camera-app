@@ -2,10 +2,12 @@ import {
   SAMPLE_CELEBRATION_ID,
   SAMPLE_CHALLENGES,
   SAMPLE_CHALLENGE_IDS,
+  SAMPLE_GUESTS_JOINED,
   SAMPLE_PHOTOS,
   isSampleCelebrationId,
   sampleCapturedAt,
   sampleEventEndsAt,
+  sampleRevealAt,
 } from './sample-event';
 
 /**
@@ -32,9 +34,37 @@ describe('the example album', () => {
     expect(times).toEqual([...times].sort((a, b) => a - b));
   });
 
-  it('dates itself a month ago, so it never reads as an abandoned demo', () => {
+  it('always ended last night, so it never reads as an abandoned demo', () => {
+    const now = new Date(2027, 2, 15, 12, 0);
+    const ended = new Date(sampleEventEndsAt(now));
+    expect(ended.getTime()).toBeLessThan(now.getTime());
+    expect(ended.getDate()).toBe(14);
+  });
+
+  it('is always waiting on a reveal about two days away', () => {
     const now = new Date('2027-03-15T12:00:00.000Z');
-    expect(sampleEventEndsAt(now).slice(0, 7)).toBe('2027-02');
+    const days = (new Date(sampleRevealAt(now)).getTime() - now.getTime()) / 86_400_000;
+    expect(days).toBeGreaterThanOrEqual(2);
+    expect(days).toBeLessThan(3);
+  });
+
+  it('takes every photo before the event ended', () => {
+    const now = new Date(2027, 2, 15, 0, 5);
+    const ended = new Date(sampleEventEndsAt(now)).getTime();
+    SAMPLE_PHOTOS.forEach((photo) => {
+      expect(new Date(sampleCapturedAt(photo, now)).getTime()).toBeLessThan(ended);
+    });
+  });
+
+  it('holds its eleven original photos, from 56 guests', () => {
+    expect(SAMPLE_PHOTOS).toHaveLength(11);
+    expect(SAMPLE_GUESTS_JOINED).toBe(56);
+    expect(new Set(SAMPLE_PHOTOS.map((photo) => photo.displayName)).size).toBeLessThanOrEqual(SAMPLE_GUESTS_JOINED);
+  });
+
+  it('only lets the original photos answer challenges, so no story repeats a picture', () => {
+    const answering = SAMPLE_PHOTOS.filter((photo) => photo.challengeId);
+    expect(new Set(answering.map((photo) => photo.source)).size).toBe(answering.length);
   });
 
   it('times its photos on the day the album says the wedding was', () => {

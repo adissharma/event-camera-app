@@ -14,7 +14,7 @@ import {
   UIManager,
   useWindowDimensions,
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, {
@@ -63,9 +63,18 @@ import {
   MOMENTS_SLIDER_GRADIENT,
 } from '@/design';
 import { AlbumPreviewCard } from '@/features/celebrations/cards/album-preview-card';
+import { isSampleCelebrationId } from '@/features/celebrations/sample-event';
 import { useCoverSource } from '@/features/celebrations/cover-source';
 import { Toast } from '@/components/feedback/toast';
 import { clearDeletedAccountLocalState, deleteMyAccount } from '@/services/account';
+
+/**
+ * Where tapping an event goes. The sample album opens on the wrap-up film a
+ * host sees when their event ends, which then hands over to its gallery.
+ */
+function eventHref(id: string): Href {
+  return isSampleCelebrationId(id) ? '/sample-reveal' : `/celebration/${id}`;
+}
 
 /**
  * How long the "moved to Trash" confirmation stays up.
@@ -590,7 +599,7 @@ export default function HomeScreen() {
           key={celebration.id}
           celebration={celebration}
           width={completedCardWidth}
-          onPress={() => router.push(`/celebration/${celebration.id}`)}
+          onPress={() => router.push(eventHref(celebration.id))}
         />
       ))}
     </View>
@@ -711,7 +720,7 @@ export default function HomeScreen() {
           width={screenWidth}
           height={screenHeight}
           contentBottom={bottomChrome + spacing.base}
-          onPress={() => router.push(`/celebration/${upcomingEvents[0].id}`)}
+          onPress={() => router.push(eventHref(upcomingEvents[0].id))}
         />
       ) : (
         <>
@@ -739,7 +748,7 @@ export default function HomeScreen() {
                       : { ...heights, [celebration.id]: height },
                   )
                 }
-                onPress={() => router.push(`/celebration/${celebration.id}`)}
+                onPress={() => router.push(eventHref(celebration.id))}
               />
             ))}
           </Animated.ScrollView>

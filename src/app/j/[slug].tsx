@@ -197,6 +197,7 @@ export default function GuestEntryScreen() {
       <FindYourTable
         visible={isFindingTable}
         eventCode={String(slug)}
+        eventTitle={preview.title}
         floorplanPath={seating?.floorplanPath}
         initialQuery={name}
         isJoining={isJoining}

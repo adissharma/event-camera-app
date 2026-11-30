@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -11,15 +11,25 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CloseIcon } from '@/components/ui/icons';
 import { AppText } from '@/components/ui/text';
-import { colours, layout, radii, spacing } from '@/design';
+import { colours, easing, layout, radii, spacing } from '@/design';
 
 const MAX_SCALE = 6;
 const MIN_PINCH_SCALE = 0.8;
+/** How far a double tap zooms in from the fitted plan. */
+const DOUBLE_TAP_SCALE = 2.5;
+/** How long the gesture hint stays if the guest never touches the plan. */
+const HINT_MS = 4500;
 
 type Size = { width: number; height: number };
 
@@ -33,17 +43,24 @@ function clamp(value: number, min: number, max: number) {
  * thing that changes its size; dragging with one finger moves it around.
  *
  * Panning is bounded so the plan can never be dragged off screen, and a pinch
- * below its fitted size springs back rather than leaving a postage stamp.
+ * below its fitted size springs back rather than leaving a postage stamp. A
+ * double tap zooms in on the spot tapped, and back out again.
  */
 export function FloorplanViewer({
   uri,
   style,
   interactive = true,
+  hint,
+  children,
 }: {
   uri: string | null;
   style?: StyleProp<ViewStyle>;
   /** False for a still preview inside a scrolling screen, where a drag must scroll. */
   interactive?: boolean;
+  /** A short line over the plan that fades at the first touch, e.g. how to zoom. */
+  hint?: string | null;
+  /** Laid over the foot of the plan, e.g. the guest's own table. Never takes a touch. */
+  children?: ReactNode;
 }) {
   const [frame, setFrame] = useState<Size | null>(null);
   const [natural, setNatural] = useState<Size | null>(null);
@@ -66,6 +83,23 @@ export function FloorplanViewer({
   // Each gesture keeps its own starting point, so neither can disturb the other.
   const pinchStart = useSharedValue({ scale: 1, x: 0, y: 0, focalX: 0, focalY: 0 });
   const panStart = useSharedValue({ x: 0, y: 0 });
+  const hintOpacity = useSharedValue(0);
+  const showHint = Boolean(hint) && interactive;
+
+  // Shows once the plan has drawn, then leaves on its own if never touched.
+  const planReady = Boolean(natural);
+  useEffect(() => {
+    if (!showHint || !planReady) return;
+    hintOpacity.value = withSequence(
+      withTiming(1, { duration: 260 }),
+      withDelay(HINT_MS, withTiming(0, { duration: 400 })),
+    );
+  }, [showHint, planReady, hintOpacity]);
+
+  const dismissHint = () => {
+    'worklet';
+    if (hintOpacity.value > 0) hintOpacity.value = withTiming(0, { duration: 200 });
+  };
 
   const bounds = (atScale: number) => {
     'worklet';
@@ -77,6 +111,7 @@ export function FloorplanViewer({
 
   const pinch = Gesture.Pinch()
     .enabled(interactive)
+    .onBegin(dismissHint)
     .onStart((event) => {
       pinchStart.value = {
         scale: scale.value,
@@ -110,6 +145,7 @@ export function FloorplanViewer({
   const pan = Gesture.Pan()
     .enabled(interactive)
     .maxPointers(1)
+    .onBegin(dismissHint)
     .onStart(() => {
       panStart.value = { x: x.value, y: y.value };
     })
@@ -119,7 +155,36 @@ export function FloorplanViewer({
       y.value = clamp(panStart.value.y + event.translationY, -limit.y, limit.y);
     });
 
-  const gesture = Gesture.Simultaneous(pinch, pan);
+  // Zooms in keeping the tapped point under the finger; from any zoom, back to fit.
+  const doubleTap = Gesture.Tap()
+    .enabled(interactive)
+    .numberOfTaps(2)
+    .maxDelay(260)
+    .onEnd((event, success) => {
+      if (!success) return;
+      dismissHint();
+      const timing = { duration: 320, easing: easing.standard };
+      if (scale.value > 1.05) {
+        scale.value = withTiming(1, timing);
+        x.value = withTiming(0, timing);
+        y.value = withTiming(0, timing);
+        return;
+      }
+      const ratio = DOUBLE_TAP_SCALE / scale.value;
+      const pointX = event.x - frameWidth / 2;
+      const pointY = event.y - frameHeight / 2;
+      const limit = bounds(DOUBLE_TAP_SCALE);
+      scale.value = withTiming(DOUBLE_TAP_SCALE, timing);
+      x.value = withTiming(clamp(pointX - (pointX - x.value) * ratio, -limit.x, limit.x), timing);
+      y.value = withTiming(clamp(pointY - (pointY - y.value) * ratio, -limit.y, limit.y), timing);
+    });
+
+  const gesture = Gesture.Simultaneous(pinch, pan, doubleTap);
+
+  const hintStyle = useAnimatedStyle(() => ({
+    opacity: hintOpacity.value,
+    transform: [{ translateY: (1 - hintOpacity.value) * -6 }],
+  }));
 
   const planStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: x.value }, { translateY: y.value }, { scale: scale.value }],
@@ -177,6 +242,16 @@ export function FloorplanViewer({
           {!natural ? <ActivityIndicator color={colours.textSecondary} style={styles.spinner} /> : null}
         </View>
       </GestureDetector>
+      {showHint ? (
+        <Animated.View style={[styles.hint, hintStyle]} pointerEvents="none">
+          <AppText variant="caption" style={styles.hintText}>{hint}</AppText>
+        </Animated.View>
+      ) : null}
+      {children ? (
+        <View style={styles.overlay} pointerEvents="none">
+          {children}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -213,10 +288,10 @@ export function FloorplanModal({
             <CloseIcon size={14} />
           </Pressable>
         </View>
-        <FloorplanViewer uri={uri} style={styles.modalViewer} />
+        <FloorplanViewer uri={uri} style={styles.modalViewer} hint="Double-tap or pinch to zoom" />
         <View style={[styles.modalFooter, { paddingBottom: Math.max(insets.bottom, spacing.lg) }]}>
           <AppText variant="bodySmall" tone="secondary" align="center">
-            {caption || 'Pinch to zoom and drag to look around.'}
+            {caption || 'Pinch or double-tap to zoom, and drag to look around.'}
           </AppText>
         </View>
       </GestureHandlerRootView>
@@ -269,6 +344,25 @@ const styles = StyleSheet.create({
   },
   spinner: {
     position: 'absolute',
+  },
+  hint: {
+    position: 'absolute',
+    top: spacing.md,
+    alignSelf: 'center',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 2,
+    borderRadius: radii.pill,
+    backgroundColor: colours.overlayDark,
+  },
+  hintText: {
+    color: colours.textPrimary,
+  },
+  overlay: {
+    position: 'absolute',
+    left: spacing.base,
+    right: spacing.base,
+    bottom: spacing.base,
+    alignItems: 'center',
   },
   // Plans are drawn for paper, and a PDF page often has no fill of its own:
   // without this its black lines would vanish into the dark frame.

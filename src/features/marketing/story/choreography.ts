@@ -409,7 +409,9 @@ export function buildStory(els: Els, group: (name: string) => HTMLElement[], lay
   for (const el of [els.clipDim, els.clipCard]) tl.set(el, { opacity: 0 }, s3.blank);
   tl.start(screen('table'), { opacity: 0 });
   tl.set(screen('table'), { opacity: 1 }, s3.blank);
-  tl.start(els.seatView, { opacity: 1 });
+  // It opens on the search; the seat card and plan come once she picks herself.
+  tl.start(els.seatFind, { opacity: 1 });
+  tl.start(els.seatView, { opacity: 0 });
 
   // A moment to take in the scrum. Then it shakes, and bursts, and in its place is one easel
   // with a QR code, twinkling: the crowd has nowhere to be.
@@ -449,8 +451,42 @@ export function buildStory(els: Els, group: (name: string) => HTMLElement[], lay
   // And the answer is on the phone: her table, then the floor plan. On a phone, where the
   // mock covers the easel, it has the stage to itself for a moment first so it registers.
   const EASEL_HOLD = m ? 1 : 0;
-  phoneIn(anchor, { blank: s3.blank, phone: SWAP + 0.55 + EASEL_HOLD });
-  const PLAN = SWAP + 1.45 + EASEL_HOLD;
+  const PHONE_AT = SWAP + 0.55 + EASEL_HOLD;
+  phoneIn(anchor, { blank: s3.blank, phone: PHONE_AT });
+
+  // She types the start of her name, a letter at a time, and the names that match come up.
+  const TYPED: [number, string][] = [[PHONE_AT + 0.35, 'A'], [PHONE_AT + 0.47, 'Ay'], [PHONE_AT + 0.59, 'Ayl']];
+  let queryShown: string | null = null;
+  tl.onRender((t) => {
+    let query = '';
+    for (const [at, text] of TYPED) {
+      if (t < at) break;
+      query = text;
+    }
+    if (query === queryShown) return;
+    queryShown = query;
+    els.seatQuery.textContent = query;
+  });
+  tl.start(els.seatResults, { opacity: 0, y: 8 });
+  tl.to(els.seatResults, { opacity: 1, y: 0 }, PHONE_AT + 0.72, 0.25, 'out');
+
+  // Join on her row brings up her card, not the plan: the seat is what she came for.
+  const rowJoin = inPhone(els.seatRowJoin, els.screen);
+  const PICK = PHONE_AT + 1.15;
+  tap(rowJoin.x + rowJoin.w / 2, rowJoin.y + rowJoin.h / 2, PICK);
+  const CARD_AT = PICK + 0.12;
+  tl.set(els.seatFind, { opacity: 0 }, CARD_AT);
+  tl.set(els.seatView, { opacity: 1 }, CARD_AT);
+  // The card rises into place, the light comes up behind it, and a glint crosses the glass.
+  tl.start(els.seatCard, { x: 0, y: 24, scale: 0.95, opacity: 0 });
+  tl.to(els.seatCard, { y: 0, scale: 1, opacity: 1 }, CARD_AT, 0.55, 'out');
+  const cardBox = inPhone(els.seatCard, els.screen);
+  tl.start(els.seatSheen, { x: -cardBox.w * 0.6, rot: 20, opacity: 0 });
+  tl.set(els.seatSheen, { opacity: 1 }, CARD_AT + 0.45);
+  tl.to(els.seatSheen, { x: cardBox.w * 1.25 }, CARD_AT + 0.45, 0.9, 'inOut');
+  tl.set(els.seatSheen, { opacity: 0 }, CARD_AT + 1.36);
+
+  const PLAN = CARD_AT + 1.6;
   const planBox = inPhone(els.seatPlan, els.screen);
   const PLAN_ZOOM = 2.5;
   const PLAN_W = 300;

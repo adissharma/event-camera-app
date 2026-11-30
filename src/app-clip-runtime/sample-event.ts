@@ -6,6 +6,7 @@
 export const SAMPLE_CELEBRATION_ID = '__sample_unavailable_in_app_clip__';
 export const SAMPLE_EVENT_LABEL = '';
 export const SAMPLE_GUESTS_JOINED = 0;
+export const SAMPLE_DISPLAYED_PHOTO_COUNT = 0;
 export const SAMPLE_PLAN_KEY = 'guests_unlimited';
 export const SAMPLE_COVER = 0;
 export const SAMPLE_PHOTOS: readonly never[] = [];

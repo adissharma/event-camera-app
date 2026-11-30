@@ -1,6 +1,6 @@
 import { requireSupabase } from '@/lib/supabase/client';
 import { resolveSignedUrls } from '@/features/media/signed-url-cache';
-import { SAMPLE_PHOTOS, isSampleCelebrationId } from '@/features/celebrations/sample-event';
+import { SAMPLE_DISPLAYED_PHOTO_COUNT, SAMPLE_PHOTOS, isSampleCelebrationId } from '@/features/celebrations/sample-event';
 
 export interface AlbumPreview {
   photos: (number | { uri: string })[];
@@ -12,7 +12,8 @@ export async function fetchAlbumPreview(celebrationId: string, sessionId: string
   if (isSampleCelebrationId(celebrationId)) {
     return {
       photos: SAMPLE_PHOTOS.slice(0, 4).map((photo) => photo.source),
-      remainingCount: Math.max(0, SAMPLE_PHOTOS.length - 4),
+      // TEMPORARY for the marketing video — see SAMPLE_DISPLAYED_PHOTO_COUNT.
+      remainingCount: Math.max(0, SAMPLE_DISPLAYED_PHOTO_COUNT - 4),
     };
   }
 

@@ -4,25 +4,26 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import { Screen } from '@/components/layout/screen';
-import { TextField } from '@/components/forms/text-field';
 import { ChevronLeftIcon } from '@/components/ui/icons';
 import { AppText } from '@/components/ui/text';
 import { colours, layout, radii, spacing } from '@/design';
 import { useFloorplanUrl } from '@/features/seating/floorplan-file';
 import { FloorplanViewer } from '@/features/seating/floorplan-viewer';
 import { SeatViewToggle, type SeatView } from '@/features/seating/seat-view-toggle';
+import {
+  BrowseGuestsLink,
+  GuestDirectory,
+  GuestMatchRow,
+  PlaceCard,
+  SeatChip,
+  SeatSearchField,
+  TableIllustration,
+} from '@/features/seating/seating-ui';
 import { loadStoredGuestSessionByCelebrationId } from '@/services/guest-session';
-import { searchGuestSeating, seatingKeys, type SeatingGuest } from '@/services/seating';
+import { listGuestSeating, searchGuestSeating, seatingKeys, type SeatingGuest } from '@/services/seating';
 
 const MIN_QUERY_LENGTH = 2;
 const SEARCH_DEBOUNCE_MS = 250;
-
-function initialsFor(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase() || '?';
-  return parts.slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('');
-}
 
 /** Waits for typing to pause so each keystroke is not its own request. */
 function useDebounced<T>(value: T, delayMs: number): T {
@@ -53,6 +54,7 @@ export default function FindSeatScreen() {
   const [query, setQuery] = useState('');
   const [prefilled, setPrefilled] = useState(false);
   const [view, setView] = useState<SeatView>('seat');
+  const [browsing, setBrowsing] = useState(false);
 
   // The same empty search the event page made to show this screen's tile,
   // so it is usually already cached: whether there is a list and a plan.
@@ -88,6 +90,29 @@ export default function FindSeatScreen() {
     placeholderData: keepPreviousData,
   });
 
+  const list = useQuery({
+    queryKey: seatingKeys.guestList(id),
+    queryFn: () => listGuestSeating(id),
+    enabled: browsing,
+    staleTime: 60_000,
+    retry: 1,
+  });
+
+  function openList() {
+    setQuery('');
+    setBrowsing(true);
+  }
+
+  function pick(guest: SeatingGuest) {
+    setQuery(guest.name);
+    setBrowsing(false);
+  }
+
+  function onChangeQuery(next: string) {
+    setQuery(next);
+    if (browsing) setBrowsing(false);
+  }
+
   const matches = canSearch ? data?.matches ?? [] : [];
   const exact = matches.find(
     (guest) => guest.name.toLocaleLowerCase() === trimmed.toLocaleLowerCase(),
@@ -107,6 +132,15 @@ export default function FindSeatScreen() {
     </View>
   );
 
+  const title = (
+    <View style={styles.hero}>
+      <AppText variant="eyebrow" style={styles.eyebrow}>Seating plan</AppText>
+      <AppText variant="displayLarge">
+        {hasGuestList ? (exact ? 'There you are' : 'Find your seat') : 'Floor plan'}
+      </AppText>
+    </View>
+  );
+
   const toggle = floorplanPath && hasGuestList ? (
     <View style={styles.toggle}>
       <SeatViewToggle value={view} onChange={setView} />
@@ -117,14 +151,11 @@ export default function FindSeatScreen() {
     return (
       <Screen scrollable={false}>
         {backButton}
-        <View style={styles.planHero}>
-          <AppText variant="titleLarge">{hasGuestList ? 'Find your seat' : 'Floor plan'}</AppText>
-          <AppText variant="body" tone="secondary">
-            {exact?.seat ? `You’re at ${exact.seat}.` : 'Pinch to zoom and drag to look around.'}
-          </AppText>
-        </View>
+        {title}
         {toggle}
-        <FloorplanViewer uri={floorplanUrl} style={styles.plan} />
+        <FloorplanViewer uri={floorplanUrl} style={styles.plan} hint="Double-tap or pinch to zoom">
+          {exact?.seat ? <SeatChip seat={exact.seat} /> : null}
+        </FloorplanViewer>
       </Screen>
     );
   }
@@ -132,104 +163,95 @@ export default function FindSeatScreen() {
   return (
     <Screen>
       {backButton}
-
-      <View style={styles.hero}>
-        <AppText variant="titleLarge">Find your seat</AppText>
-        <AppText variant="body" tone="secondary">
-          Search for your name to see where you&apos;re sitting.
-        </AppText>
-      </View>
-
+      {title}
       {toggle}
 
-      <TextField
-        label="Your name"
+      <SeatSearchField
         value={query}
-        onChangeText={setQuery}
+        onChangeText={onChangeQuery}
         placeholder="Start typing your name"
+        accessibilityLabel="Your name"
         autoCapitalize="words"
         autoCorrect={false}
         returnKeyType="search"
-        clearButtonMode="while-editing"
-        containerStyle={styles.field}
+        style={styles.field}
       />
 
-      {exact ? <SeatHero guest={exact} /> : null}
-
-      {!canSearch ? (
-        <AppText variant="bodySmall" tone="secondary" style={styles.message}>
-          Type at least two letters of your name.
-        </AppText>
-      ) : isError ? (
-        <View style={styles.messageRow}>
-          <AppText variant="bodySmall" tone="secondary">
-            We couldn&apos;t search the seating plan.
-          </AppText>
-          <Pressable onPress={() => void refetch()} hitSlop={8}>
-            <AppText variant="bodySmall" style={styles.retry}>Try again</AppText>
-          </Pressable>
-        </View>
-      ) : data && matches.length === 0 && !isFetching ? (
-        <AppText variant="bodySmall" tone="secondary" style={styles.message}>
-          No one by that name on the seating plan. Check the spelling, or ask your host.
-        </AppText>
-      ) : null}
-
-      {others.length > 0 ? (
-        <>
-          <View style={styles.sectionHeader}>
-            <AppText variant="eyebrow" tone="secondary">
-              {exact ? 'Other matches' : 'Matches'}
-            </AppText>
-            {isFetching ? <ActivityIndicator size="small" color={colours.textSecondary} /> : null}
+      {browsing ? (
+        list.data ? (
+          <>
+            <View style={styles.sectionHeader}>
+              <AppText variant="bodySmall" tone="secondary">Tap your name to see your seat.</AppText>
+              <Pressable onPress={() => setBrowsing(false)} hitSlop={8} accessibilityRole="button">
+                <AppText variant="bodySmall" style={styles.retry}>Back to search</AppText>
+              </Pressable>
+            </View>
+            <GuestDirectory guests={list.data.guests} onPress={pick} />
+          </>
+        ) : list.isError ? (
+          <View style={styles.messageRow}>
+            <AppText variant="bodySmall" tone="secondary">We couldn&apos;t load the guest list.</AppText>
+            <Pressable onPress={() => void list.refetch()} hitSlop={8}>
+              <AppText variant="bodySmall" style={styles.retry}>Try again</AppText>
+            </Pressable>
           </View>
-          <View style={styles.card}>
-            {others.map((guest, position) => (
-              <View key={`${guest.name}-${position}`}>
-                {position > 0 ? <View style={styles.separator} /> : null}
-                <View
-                  style={styles.row}
-                  accessible
-                  accessibilityLabel={guest.seat ? `${guest.name}, ${guest.seat}` : guest.name}
-                >
-                  <View style={styles.initialsBadge}>
-                    <AppText style={styles.initialsText}>{initialsFor(guest.name)}</AppText>
-                  </View>
-                  <View style={styles.rowText}>
-                    <AppText variant="labelLarge" numberOfLines={1}>{guest.name}</AppText>
-                    {guest.seat ? (
-                      <AppText variant="bodySmall" numberOfLines={1} style={styles.seat}>
-                        {guest.seat}
-                      </AppText>
-                    ) : null}
-                  </View>
-                </View>
-              </View>
-            ))}
-          </View>
-        </>
-      ) : null}
-    </Screen>
-  );
-}
-
-/** The answer, when the search lands on exactly one name. */
-function SeatHero({ guest }: { guest: SeatingGuest }) {
-  return (
-    <View
-      style={styles.heroCard}
-      accessible
-      accessibilityLabel={guest.seat ? `${guest.name}, ${guest.seat}` : guest.name}
-    >
-      {guest.seat ? (
-        <>
-          <AppText variant="eyebrow" tone="secondary">{guest.name}</AppText>
-          <AppText variant="displayLarge" style={styles.heroSeat}>{guest.seat}</AppText>
-        </>
+        ) : (
+          <ActivityIndicator color={colours.textSecondary} />
+        )
       ) : (
-        <AppText variant="titleLarge">{guest.name}</AppText>
+        <>
+          {exact ? <PlaceCard key={exact.name} guest={exact} style={styles.placeCard} /> : null}
+
+          {!canSearch ? (
+            <View style={styles.empty}>
+              <TableIllustration />
+              <AppText variant="body" tone="secondary" align="center" style={styles.emptyText}>
+                Type at least two letters of your name.
+              </AppText>
+            </View>
+          ) : isError ? (
+            <View style={styles.messageRow}>
+              <AppText variant="bodySmall" tone="secondary">
+                We couldn&apos;t search the seating plan.
+              </AppText>
+              <Pressable onPress={() => void refetch()} hitSlop={8}>
+                <AppText variant="bodySmall" style={styles.retry}>Try again</AppText>
+              </Pressable>
+            </View>
+          ) : data && matches.length === 0 && !isFetching ? (
+            <View style={styles.noMatch}>
+              <AppText variant="bodySmall" tone="secondary" align="center" style={styles.message}>
+                No one by that name on the seating plan. Check the spelling, or ask your host.
+              </AppText>
+              <BrowseGuestsLink onPress={openList} />
+            </View>
+          ) : null}
+
+          {others.length > 0 ? (
+            <>
+              <View style={styles.sectionHeader}>
+                <AppText variant="eyebrow" tone="secondary">
+                  {exact ? 'Other matches' : 'Matches'}
+                </AppText>
+                {isFetching ? <ActivityIndicator size="small" color={colours.textSecondary} /> : null}
+              </View>
+              <View style={styles.card}>
+                {others.map((guest, position) => (
+                  <GuestMatchRow
+                    key={`${guest.name}-${guest.seat}`}
+                    guest={guest}
+                    query={trimmed}
+                    index={position}
+                    onPress={() => pick(guest)}
+                  />
+                ))}
+              </View>
+              {!exact ? <BrowseGuestsLink onPress={openList} /> : null}
+            </>
+          ) : null}
+        </>
       )}
-    </View>
+    </Screen>
   );
 }
 
@@ -251,12 +273,11 @@ const styles = StyleSheet.create({
     opacity: 0.85,
   },
   hero: {
-    gap: spacing.sm,
+    gap: spacing.xs,
     marginBottom: spacing.xl,
   },
-  planHero: {
-    gap: spacing.sm,
-    marginBottom: spacing.lg,
+  eyebrow: {
+    color: colours.accentWarm,
   },
   toggle: {
     marginBottom: spacing.lg,
@@ -267,27 +288,29 @@ const styles = StyleSheet.create({
     borderColor: colours.borderSubtle,
   },
   field: {
-    marginBottom: spacing.lg,
-  },
-  heroCard: {
-    backgroundColor: colours.surface,
-    borderRadius: radii.xl,
-    borderWidth: layout.hairline,
-    borderColor: colours.borderSubtle,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.xl,
-    gap: spacing.sm,
     marginBottom: spacing.xl,
   },
-  heroSeat: {
-    color: colours.accentWarm,
+  placeCard: {
+    marginBottom: spacing.xxl,
+  },
+  empty: {
+    alignItems: 'center',
+    gap: spacing.lg,
+    paddingTop: spacing.lg,
+  },
+  emptyText: {
+    maxWidth: 260,
   },
   message: {
     paddingHorizontal: spacing.xs,
   },
+  noMatch: {
+    gap: spacing.xs,
+  },
   messageRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    justifyContent: 'center',
     gap: spacing.sm,
     paddingHorizontal: spacing.xs,
   },
@@ -305,43 +328,6 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: colours.surface,
     borderRadius: radii.xl,
-    borderWidth: layout.hairline,
-    borderColor: colours.borderSubtle,
     overflow: 'hidden',
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingHorizontal: spacing.base,
-    paddingVertical: spacing.md,
-    minHeight: 64,
-  },
-  separator: {
-    height: layout.hairline,
-    backgroundColor: colours.borderSubtle,
-    marginLeft: spacing.base + 40 + spacing.md,
-  },
-  initialsBadge: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colours.brandPrimary,
-  },
-  initialsText: {
-    color: colours.textOnBrand,
-    fontFamily: 'InstrumentSans_700Bold',
-    fontSize: 13,
-    letterSpacing: 0.6,
-  },
-  rowText: {
-    flex: 1,
-    minWidth: 0,
-    gap: spacing.xxs,
-  },
-  seat: {
-    color: colours.accentWarm,
   },
 });

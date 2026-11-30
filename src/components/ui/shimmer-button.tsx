@@ -1,5 +1,13 @@
-import { useCallback } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { useCallback, useState, type ReactNode } from 'react';
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  StyleSheet,
+  View,
+  type LayoutChangeEvent,
+  type ViewStyle,
+} from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import Animated, {
   cancelAnimation,
@@ -18,6 +26,13 @@ import { fontFamilies, radii, spacing, useMotion } from '@/design';
 export interface ShimmerButtonProps {
   label: string;
   onPress: () => void;
+  /** Drawn before the label. Defaults to a plus, for "Create your event". */
+  icon?: ReactNode;
+  /** Stretches to its container rather than hugging the label. */
+  fullWidth?: boolean;
+  /** Replaces the icon and label with a spinner and stops taking presses. */
+  loading?: boolean;
+  disabled?: boolean;
 }
 
 /** One pass of the glint and the pause after it, as on the website's CTA. */
@@ -27,10 +42,21 @@ const SPIN_SHARE = 0.45;
 const SPIN_EASING = Easing.bezierFn(0.45, 0.05, 0.35, 1);
 
 const RIM_WIDTH = 2;
+
+/**
+ * Safari drops a rounded `overflow: hidden` clip on a rotating child when the
+ * page around it re-lays out, and the whole turning square flashes into view.
+ * A clip path is applied at paint time, so it holds through that.
+ */
+const WEB_HARD_CLIP = (Platform.OS === 'web'
+  ? { clipPath: 'inset(0 round 999px)', isolation: 'isolate' }
+  : {}) as unknown as ViewStyle;
 /** Larger than the button's diagonal, so the corners never come into view. */
 const SPINNER_SIZE = 360;
 
-const INK = '#0B0B0C';
+/** The label's ink, for an `icon` drawn to match it. */
+export const SHIMMER_INK = '#0B0B0C';
+const INK = SHIMMER_INK;
 
 /** The website's rim, as `[degrees clockwise from the top, red, green, blue]`. */
 const CONIC_STOPS = [
@@ -76,9 +102,25 @@ const CONIC_WEDGES = Array.from({ length: 120 }, (_, index) => {
  * The website's "Create your event" button: a white pill whose violet-to-pink
  * rim is a square turning behind it, so the animation only moves one layer.
  */
-export function ShimmerButton({ label, onPress }: ShimmerButtonProps) {
+export function ShimmerButton({
+  label,
+  onPress,
+  icon,
+  fullWidth = false,
+  loading = false,
+  disabled = false,
+}: ShimmerButtonProps) {
   const { reduceMotion } = useMotion();
   const clock = useSharedValue(0);
+  // A full-width button can be wider than the default square's diagonal
+  // allows for, so the square grows with it.
+  const [spinnerSize, setSpinnerSize] = useState(SPINNER_SIZE);
+  const onLayout = useCallback((event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    const needed = Math.ceil(Math.hypot(width, height)) + 8;
+    setSpinnerSize((current) => (needed > current ? needed : current));
+  }, []);
+  const inactive = disabled || loading;
 
   // Only while the screen is in view: the rim is decoration, and the screen
   // stays mounted underneath everything opened from it.
@@ -111,14 +153,32 @@ export function ShimmerButton({ label, onPress }: ShimmerButtonProps) {
   return (
     <Pressable
       onPress={onPress}
+      disabled={inactive}
       accessibilityRole="button"
       accessibilityLabel={label}
-      style={({ pressed }) => pressed && S.pressed}
+      accessibilityState={{ disabled: inactive, busy: loading }}
+      style={({ pressed }) => [
+        fullWidth && S.fullWidth,
+        disabled && !loading && S.disabled,
+        pressed && S.pressed,
+      ]}
     >
       <Animated.View style={[S.glow, glowStyle]}>
-        <View style={S.clip}>
-          <Animated.View pointerEvents="none" style={[S.spinner, spinStyle]}>
-            <Svg width={SPINNER_SIZE} height={SPINNER_SIZE}>
+        <View style={[S.clip, fullWidth && S.clipFull, WEB_HARD_CLIP]} onLayout={fullWidth ? onLayout : undefined}>
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              S.spinner,
+              {
+                width: spinnerSize,
+                height: spinnerSize,
+                marginLeft: -spinnerSize / 2,
+                marginTop: -spinnerSize / 2,
+              },
+              spinStyle,
+            ]}
+          >
+            <Svg width={spinnerSize} height={spinnerSize} viewBox={`0 0 ${SPINNER_SIZE} ${SPINNER_SIZE}`}>
               {CONIC_WEDGES.map((wedge) => (
                 <Path key={wedge.d} d={wedge.d} fill={wedge.fill} />
               ))}
@@ -126,18 +186,30 @@ export function ShimmerButton({ label, onPress }: ShimmerButtonProps) {
           </Animated.View>
           <View pointerEvents="none" style={S.face} />
 
-          <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-            <Path
-              d="M12 5v14M5 12h14"
-              stroke={INK}
-              strokeWidth={2.4}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </Svg>
-          <AppText variant="button" style={S.label}>
-            {label}
-          </AppText>
+          {loading ? (
+            <ActivityIndicator color={INK} />
+          ) : (
+            <>
+              {/* In a View: on the web every View is positioned and an <svg> is
+                  not, so a bare icon would be painted under the white face. */}
+              <View>
+                {icon ?? (
+                  <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                    <Path
+                      d="M12 5v14M5 12h14"
+                      stroke={INK}
+                      strokeWidth={2.4}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </Svg>
+                )}
+              </View>
+              <AppText variant="button" numberOfLines={1} style={S.label}>
+                {label}
+              </AppText>
+            </>
+          )}
         </View>
       </Animated.View>
     </Pressable>
@@ -146,6 +218,8 @@ export function ShimmerButton({ label, onPress }: ShimmerButtonProps) {
 
 const S = StyleSheet.create({
   pressed: { opacity: 0.9 },
+  disabled: { opacity: 0.45 },
+  fullWidth: { alignSelf: 'stretch' },
   glow: {
     borderRadius: radii.pill,
     backgroundColor: '#FFFFFF',
@@ -164,14 +238,15 @@ const S = StyleSheet.create({
     borderRadius: radii.pill,
     overflow: 'hidden',
   },
+  clipFull: {
+    justifyContent: 'center',
+    paddingLeft: 24,
+    paddingRight: 24,
+  },
   spinner: {
     position: 'absolute',
     left: '50%',
     top: '50%',
-    width: SPINNER_SIZE,
-    height: SPINNER_SIZE,
-    marginLeft: -SPINNER_SIZE / 2,
-    marginTop: -SPINNER_SIZE / 2,
   },
   face: {
     position: 'absolute',
@@ -188,5 +263,6 @@ const S = StyleSheet.create({
     lineHeight: 24,
     letterSpacing: -0.09,
     color: INK,
+    flexShrink: 1,
   },
 });

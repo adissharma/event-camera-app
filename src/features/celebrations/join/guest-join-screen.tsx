@@ -1,6 +1,5 @@
 import { useCallback, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
-  ActivityIndicator,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -18,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText } from '@/components/ui/text';
 import { CameraIcon, CameraSparkleIcon, ClockIcon, PersonIcon } from '@/components/ui/icons';
 import { CoverScrim } from '@/components/media/cover-scrim';
+import { SHIMMER_INK, ShimmerButton } from '@/components/ui/shimmer-button';
 import { colours, layout, radii, spacing } from '@/design';
 import type { CoverTemplateKey } from '../cover-templates';
 import { LightArchInvitationCover } from '../covers/light-arch-invitation-cover';
@@ -289,30 +289,20 @@ function ClassicJoinScreen({
           </AppText>
         ) : null}
 
-        <Pressable
-          onPress={onJoin}
-          disabled={!isNameValid || isJoining || !interactive}
-          accessibilityRole="button"
-          accessibilityLabel={ctaLabel}
-          accessibilityState={{ disabled: !isNameValid || isJoining }}
-          style={({ pressed }) => [
-            S.cta,
-            { backgroundColor: accent },
-            (!isNameValid || isJoining) && S.ctaDisabled,
-            pressed && S.ctaPressed,
-          ]}
-        >
-          {isJoining ? (
-            <ActivityIndicator color={colours.textOnBrand} />
-          ) : (
-            <>
-              <CameraSparkleIcon size={22} color={colours.textOnBrand} />
-              <AppText variant="labelLarge" style={S.ctaLabel}>
-                {ctaLabel}
-              </AppText>
-            </>
-          )}
-        </Pressable>
+        {/* The app's own white button with the turning violet-to-pink rim, so
+            a guest's first tap is on the same control as a host's. */}
+        <View style={S.cta}>
+          <ShimmerButton
+            label={ctaLabel}
+            fullWidth
+            loading={isJoining}
+            disabled={!isNameValid}
+            icon={<CameraSparkleIcon size={22} color={SHIMMER_INK} />}
+            onPress={() => {
+              if (interactive) onJoin?.();
+            }}
+          />
+        </View>
       </View>
     </View>
   );
@@ -435,16 +425,6 @@ const S = StyleSheet.create({
   },
 
   cta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    minHeight: 62,
-    borderRadius: radii.pill,
-    backgroundColor: colours.accentWarm,
     marginTop: spacing.xs,
   },
-  ctaDisabled: { opacity: 0.4 },
-  ctaPressed: { opacity: 0.9 },
-  ctaLabel: { color: colours.textOnBrand, fontSize: 17 },
 });

@@ -55,6 +55,7 @@ import { isBackendConfigured, requireSupabase } from '@/lib/supabase/client';
 import {
   SAMPLE_COVER,
   SAMPLE_PHOTOS,
+  SAMPLE_DISPLAYED_PHOTO_COUNT,
   isSampleCelebrationId,
   sampleAssetUri,
   sampleCapturedAt,
@@ -71,12 +72,14 @@ import { AppText } from '@/components/ui/text';
 import { SegmentedControl } from '@/components/forms/segmented-control';
 import {
   CloseIcon,
+  InfoIcon,
   LockIcon,
   PhotoGridIcon,
   PinIcon,
   VideoTabIcon,
 } from '@/components/ui/icons';
 import { InviteShareSheet } from '@/features/sharing/invite-share-sheet';
+import { EventInfoSheet } from '@/features/celebrations/event-info-sheet';
 import {
   archiveCelebration,
   celebrationDetailKeys,
@@ -88,7 +91,7 @@ import { deleteGuestPhoto } from '@/services/guest-media-upload';
 import { deleteHostPhoto } from '@/services/media-delete';
 import { celebrationKeys } from '@/services/celebrations';
 import { listThemes, themeKeys } from '@/services/themes';
-import { EventRevealModal } from '@/components/feedback/event-reveal-modal';
+import { EventWrapUp } from '@/features/celebrations/reveal/event-wrap-up';
 import { CoverGlass } from '@/components/ui/cover-glass';
 import { EventGlass, EVENT_GLASS_RADIUS } from '@/components/ui/event-glass';
 import { swipeDismissDirection } from '@/lib/gestures/swipe-dismiss';
@@ -1805,6 +1808,9 @@ export function EventDetailView({
         .filter((p) => {
           if (isHost) return true;
           if (p.isMine) return true;
+          // The example album shows its whole reception locked, so the grid
+          // reads as a full event waiting on its reveal rather than an empty one.
+          if (detail.isSample) return true;
           return !primarySession?.reveal_at || new Date(primarySession.reveal_at).getTime() <= Date.now();
         })
         .sort((a, b) => {
@@ -1816,7 +1822,7 @@ export function EventDetailView({
           if (aPin && bPin && aTime !== bTime) return bTime - aTime;
           return 0;
         }),
-    [photos, isHost, primarySession?.reveal_at, revealPending],
+    [photos, isHost, detail.isSample, primarySession?.reveal_at, revealPending],
   );
   const heroPhotosOnly = useMemo(
     () => visibleGalleryItems.filter((p) => p.mediaType !== 'video'),
@@ -1863,6 +1869,7 @@ export function EventDetailView({
   const [challengesEmptyDismissed, dismissChallengesEmpty] = useChallengesEmptyDismissed(celebration.id);
   const [challengePacksIntroVisible, setChallengePacksIntroVisible] = useState(false);
   const [shareVisible, setShareVisible] = useState(false);
+  const [infoVisible, setInfoVisible] = useState(false);
   const [saveVisible, setSaveVisible] = useState(false);
   const [saveLoading, setSaveLoading] = useState(false);
   const [saveSaving, setSaveSaving] = useState(false);
@@ -2739,18 +2746,24 @@ export function EventDetailView({
     revealMode: viewerRevealMode,
     viewerCanSeePhotos,
     ready: Boolean(primarySession),
+    // The example album replays its summary on every visit — it is what a
+    // prospective host is there to see.
+    remember: !detail.isSample,
     refresh: () =>
       queryClient.refetchQueries({
         queryKey: celebrationDetailKeys.detail(celebration.id),
       }),
   });
+  // The example album's summary is the wrap-up film it opens on (see
+  // app/sample-reveal.tsx), so the modal never covers its gallery.
+  const revealVisible = reveal.visible && !detail.isSample;
 
   // One small lift and settle on the way in, which shows the glass warping the
   // cover behind it. Once per visit: coming back from the camera does not repeat it.
   const { reduceMotion } = useMotion();
   const cardBounce = useRef(new Animated.Value(0)).current;
   const hasCardBounced = useRef(false);
-  const canCardBounce = previewMode ? Boolean(previewMode.isPageVisible) : !reveal.visible;
+  const canCardBounce = previewMode ? Boolean(previewMode.isPageVisible) : !revealVisible;
   useEffect(() => {
     if (!canCardBounce || reduceMotion || hasCardBounced.current) return;
     const bounce = Animated.sequence([
@@ -2804,7 +2817,7 @@ export function EventDetailView({
   // The real photographs, blurred by the modal rather than substituted. A
   // placeholder grid would undercut the whole point of the moment.
   const revealThumbnails = useMemo(
-    () => photos.slice(0, 8).map((photo) => getPhotoSource(photo.uri)),
+    () => photos.slice(0, 9).map((photo) => getPhotoSource(photo.uri)),
     [photos],
   );
 
@@ -2834,7 +2847,7 @@ export function EventDetailView({
 
   useRatingPrompt({
     enabled: viewerRole === 'host' && isHost && !previewMode && !detail.isSample,
-    paused: reveal.visible || heroVisible || shareVisible || saveVisible || recapVisible,
+    paused: revealVisible || heroVisible || shareVisible || saveVisible || recapVisible,
     endsAt: primarySession?.ends_at ?? celebration.ends_at,
     revealAt: primarySession?.reveal_at,
     revealMode: primarySession?.reveal_mode,
@@ -4518,6 +4531,17 @@ export function EventDetailView({
               )}
             </View>
             <View style={{ flexDirection: 'row', gap: 12 }}>
+              {/* A guest's own details: their name, their seat, and leaving. */}
+              {!isHost && !previewMode ? (
+                <Pressable
+                  style={S.navBtn}
+                  onPress={() => setInfoVisible(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Your details"
+                >
+                  <InfoIcon size={20} color="rgba(255,255,255,0.9)" />
+                </Pressable>
+              ) : null}
               <Pressable
                 style={S.navBtn}
                 onPress={() => setShareVisible(true)}
@@ -4612,7 +4636,7 @@ export function EventDetailView({
             ]}
           >
             <EventStatStrip
-              photoCount={guestsNeverSeePhotos ? metrics.photos : photos.length}
+              photoCount={detail.isSample ? SAMPLE_DISPLAYED_PHOTO_COUNT : guestsNeverSeePhotos ? metrics.photos : photos.length}
               joinedCount={guestsJoined}
               countdown={countdown}
             />
@@ -5399,6 +5423,22 @@ export function EventDetailView({
         onClose={() => setShareVisible(false)}
       />
 
+      {!isHost && !previewMode ? (
+        <EventInfoSheet
+          visible={infoVisible}
+          celebrationId={celebration.id}
+          onClose={() => setInfoVisible(false)}
+          onLeft={(eventCode) => {
+            setInfoVisible(false);
+            // Anything cached under the old session would show them as still in.
+            queryClient.removeQueries({ queryKey: ['seating'] });
+            // Back to this event's own join page, as if opening the invite fresh.
+            const code = eventCode || celebration.event_code;
+            router.replace((code ? `/j/${code}` : '/j') as never);
+          }}
+        />
+      ) : null}
+
       {/* ══════════════════════════════════════════════════════
           INSTAGRAM STORY CHALLENGE VIEWER
           ══════════════════════════════════════════════════════ */}
@@ -5944,11 +5984,13 @@ export function EventDetailView({
         />
       ) : null}
 
-      <EventRevealModal
-        visible={reveal.visible}
+      <EventWrapUp
+        visible={revealVisible}
         state={reveal.state}
         eventName={celebration.title}
-        photoCount={photos.length}
+        photoCount={detail.isSample ? SAMPLE_DISPLAYED_PHOTO_COUNT : photos.length}
+        joinedCount={guestsJoined}
+        countdown={countdown}
         countdownLabel={reveal.countdownLabel}
         guestsNeverSeePhotos={guestsNeverSeePhotos}
         thumbnails={revealThumbnails}
