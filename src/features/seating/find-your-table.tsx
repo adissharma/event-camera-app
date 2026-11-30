@@ -4,6 +4,7 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -161,7 +162,7 @@ export function FindYourTable({
       onRequestClose={onClose}
     >
       <GestureHandlerRootView style={S.root}>
-      <KeyboardAvoidingView style={S.root} behavior="padding">
+      <KeyboardAvoidingView style={S.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={{ height: insets.top + spacing.base }} />
 
         {selected ? (

@@ -2792,6 +2792,40 @@ export function EventDetailView({
     };
   }, [canCardBounce, cardBounce, reduceMotion]);
 
+  // One small lift and settle on the way in, which shows the glass warping the
+  // cover behind it. Once per visit: coming back from the camera does not repeat it.
+  const { reduceMotion } = useMotion();
+  const cardBounce = useRef(new Animated.Value(0)).current;
+  const hasCardBounced = useRef(false);
+  const canCardBounce = previewMode ? Boolean(previewMode.isPageVisible) : !reveal.visible;
+  useEffect(() => {
+    if (!canCardBounce || reduceMotion || hasCardBounced.current) return;
+    const bounce = Animated.sequence([
+      Animated.delay(CARD_BOUNCE_DELAY_MS),
+      Animated.timing(cardBounce, {
+        toValue: -CARD_BOUNCE_HEIGHT,
+        duration: CARD_BOUNCE_RISE_MS,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.spring(cardBounce, {
+        toValue: 0,
+        friction: 5,
+        tension: 110,
+        useNativeDriver: true,
+      }),
+    ]);
+    const timer = setTimeout(() => {
+      hasCardBounced.current = true;
+    }, CARD_BOUNCE_DELAY_MS);
+    bounce.start();
+    return () => {
+      clearTimeout(timer);
+      // Only a bounce still waiting to begin is called off. One under way finishes.
+      if (!hasCardBounced.current) bounce.stop();
+    };
+  }, [canCardBounce, cardBounce, reduceMotion]);
+
   const activeChallengeSubmission = activeSlideIndex > 0 ? storySubmissions[activeSlideIndex - 1] : null;
   const activeChallengeMediaLabel = activeChallengeSubmission?.mediaType === 'video' ? 'video' : 'photo';
   const activeChallengeOwnerMatchesViewer =
