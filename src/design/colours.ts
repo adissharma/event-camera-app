@@ -169,6 +169,20 @@ export const ACCENT_GRADIENT = ['#C13584', '#E1306C', '#F77737', '#FCAF45'] as c
 /** Reserved for the moments allowance slider: a muted violet-to-pink fill. */
 export const MOMENTS_SLIDER_GRADIENT = ['#5B35E8', '#A329EC', '#E548CD', '#FF8A98'] as const;
 
+/**
+ * The app's signature violet-to-pink: the Create button's turning rim, the
+ * moments slider, and the guest's seat card. The same four stops as the
+ * slider, named for what it has become rather than where it started.
+ */
+export const SIGNATURE_GRADIENT = MOMENTS_SLIDER_GRADIENT;
+
+/**
+ * A light orchid drawn from the signature gradient, for small accents set on
+ * the dark canvas (a highlighted letter, a pill's text). The gradient's own
+ * stops are too saturated to read well as text at that size.
+ */
+export const SIGNATURE_TINT = '#F2AEE8';
+
 /** The angle the accent gradient is always drawn at: bottom-left to top-right. */
 export const ACCENT_GRADIENT_START = { x: 0, y: 1 } as const;
 export const ACCENT_GRADIENT_END = { x: 1, y: 0 } as const;

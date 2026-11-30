@@ -185,34 +185,85 @@ function JoinScreen() {
   );
 }
 
-/** A host's floor plan: drawn for paper, so white, and it marks no one's seat. */
+/**
+ * A host's floor plan, as a planner would print it: warm paper, soft walls,
+ * round tables with their chairs, and the top table along the head of the
+ * room. It marks no one's seat. Table 7 stays at (70, 252), where the pinch
+ * lands.
+ */
 function FloorPlan() {
   const tables = [[70, 92, 1], [150, 92, 2], [230, 92, 3], [70, 172, 4], [150, 172, 5], [230, 172, 6], [70, 252, 7], [150, 252, 8]];
+  const chairs = Array.from({ length: 8 }, (_, i) => (i * Math.PI) / 4 + Math.PI / 8);
+  const ink = '#3a3340';
+  const soft = '#cfc5d6';
   return (
     <svg viewBox="0 0 300 340" aria-hidden="true">
-      <rect width="300" height="340" fill="#fff" />
-      <path d="M12 12h276v316H12zM120 328v-10M178 328v-10" fill="none" stroke="#111" strokeWidth="2" />
-      <rect x="62" y="24" width="176" height="24" fill="none" stroke="#111" strokeWidth="1.6" />
-      <text x="150" y="40" textAnchor="middle" fontSize="11" fill="#111">Top table</text>
+      <defs>
+        <pattern id="fp-floor" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <rect width="8" height="8" fill="#efe6f1" />
+          <path d="M0 0v8" stroke="#e4d8e8" strokeWidth="4" />
+        </pattern>
+        <radialGradient id="fp-glow" cx="50%" cy="45%" r="70%">
+          <stop offset="0" stopColor="#fdfbf8" />
+          <stop offset="1" stopColor="#f3eee7" />
+        </radialGradient>
+      </defs>
+      <rect width="300" height="340" fill="#ebe5dd" />
+      <rect x="10" y="10" width="280" height="320" rx="14" fill="url(#fp-glow)" stroke={soft} strokeWidth="3" />
+      {/* The doors: a gap in the wall, with the swing of each leaf. */}
+      <rect x="126" y="324" width="48" height="10" fill="#ebe5dd" />
+      <path d="M126 328a22 22 0 0 1 22-22M174 328a22 22 0 0 0-22-22" fill="none" stroke={soft} strokeWidth="1" strokeDasharray="2 2.5" />
+      <text x="150" y="300" textAnchor="middle" fontSize="7" letterSpacing="1.6" fill="#9a8fa3" fontFamily="Instrument Sans, sans-serif">ENTRANCE</text>
+      {/* Top table, chairs along one side, facing the room. */}
+      {Array.from({ length: 9 }, (_, i) => (
+        <circle key={i} cx={78 + i * 18} cy={56} r="4.2" fill="#fff" stroke={soft} strokeWidth="1" />
+      ))}
+      <rect x="64" y="26" width="172" height="22" rx="11" fill="#fff" stroke={ink} strokeWidth="1.1" />
+      <text x="150" y="41" textAnchor="middle" fontSize="10.5" fill={ink} fontFamily="Isolde, Georgia, serif" fontStyle="italic">Top table</text>
       {tables.map(([x, y, n]) => (
         <g key={n}>
-          <circle cx={x} cy={y} r="26" fill="none" stroke="#111" strokeWidth="1.6" />
-          <text x={x} y={y + 5} textAnchor="middle" fontSize="15" fill="#111">{n}</text>
+          {chairs.map((angle) => (
+            <circle key={angle} cx={x + Math.cos(angle) * 30} cy={y + Math.sin(angle) * 30} r="4.2" fill="#fff" stroke={soft} strokeWidth="1" />
+          ))}
+          <circle cx={x} cy={y} r="22" fill="#fff" stroke={ink} strokeWidth="1.1" />
+          <text x={x} y={y + 6} textAnchor="middle" fontSize="17" fill={ink} fontFamily="Isolde, Georgia, serif">{n}</text>
         </g>
       ))}
-      <rect x="196" y="228" width="72" height="72" fill="none" stroke="#111" strokeWidth="1.6" strokeDasharray="4 3" />
-      <text x="232" y="268" textAnchor="middle" fontSize="10" fill="#111">Dance floor</text>
-      <text x="150" y="322" textAnchor="middle" fontSize="10" fill="#111">Entrance</text>
+      <rect x="198" y="222" width="70" height="66" rx="6" fill="url(#fp-floor)" stroke={soft} strokeWidth="1" />
+      <text x="233" y="258" textAnchor="middle" fontSize="9.5" fill={ink} fontFamily="Isolde, Georgia, serif" fontStyle="italic">Dance floor</text>
     </svg>
   );
 }
 
+const Search = () => (
+  <svg viewBox="0 0 24 24" width="18" height="18" {...stroke}><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></svg>
+);
+
+/**
+ * "Find your table", as a guest now meets it: their name typed at the top,
+ * names that match with a Join, and the seat card once they pick themselves.
+ */
 function TableSheet() {
   return (
     <div className="scr scr-table" data-el="screen:table">
-      <div className="tb-head">
-        <p className="d-tl">Find your table</p>
-        <span className="tb-x"><Close /></span>
+      <div className="tb-find" data-el="seatFind">
+        <div className="tb-field">
+          <Search />
+          <span className="tb-query" data-el="seatQuery" />
+          <i className="tb-caret" />
+        </div>
+        <div className="tb-results" data-el="seatResults">
+          <div className="tb-row">
+            <span className="tb-ini">AB</span>
+            <span className="tb-name"><b>Ayl</b>a Brooks</span>
+            <span className="tb-join" data-el="seatRowJoin">Join</span>
+          </div>
+          <div className="tb-row">
+            <span className="tb-ini">AP</span>
+            <span className="tb-name"><b>Ayl</b>in Park</span>
+            <span className="tb-join">Join</span>
+          </div>
+        </div>
       </div>
       <div className="tb-seat" data-el="seatView">
         <div className="tb-toggle" data-el="seatToggle">
@@ -221,14 +272,19 @@ function TableSheet() {
           <span>Floor plan</span>
         </div>
         <div className="tb-plan" data-el="seatPlan"><div data-el="planZoom"><FloorPlan /></div></div>
-        <div className="tb-seatcard" data-el="seatCard">
-          <p className="ey dim">You&rsquo;re seated at</p>
-          <p className="d-lg gold" data-el="seatWord">{DEMO_EVENT.seat}</p>
-          <p className="b-md dim">{DEMO_EVENT.guest}</p>
+        <div className="tb-stage" data-el="seatCard">
+          <div className="tb-halo" />
+          <div className="tb-card">
+            <span className="tb-card-x"><Close /></span>
+            <p className="tb-label">Seated at</p>
+            <p className="tb-seatword" data-el="seatWord">{DEMO_EVENT.seat}</p>
+            <i className="tb-rule" />
+            <p className="tb-guest">{DEMO_EVENT.guest}</p>
+            <i className="tb-sheen" data-el="seatSheen" />
+          </div>
         </div>
         <div className="tb-actions">
-          <div className="btn-ivory" data-el="seatJoin">Join the event</div>
-          <div className="btn-quiet">Not you?</div>
+          <div className="tb-cta" data-el="seatJoin"><Sparkle /><span>Join the event</span></div>
         </div>
       </div>
     </div>

@@ -16,7 +16,8 @@ export const DEMO_EVENT = {
 };
 
 export const LINKS = {
-  appStore: 'https://apps.apple.com/app/id6797053710',
+  // The UK storefront: it's the one with the reviews.
+  appStore: 'https://apps.apple.com/gb/app/id6797053710',
   hostPortal: '/host',
   privacy: '/privacy',
 };

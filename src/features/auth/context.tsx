@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -43,6 +44,17 @@ export function AuthContextProvider({
   const [session, setSession] = useState<AuthSession | null>(null);
   const [isRestoring, setIsRestoring] = useState(true);
   const [isAppleAuthAvailable, setIsAppleAuthAvailable] = useState(false);
+
+  // A sign-in can end without the user signing out: the server refuses to
+  // renew it, or it expires. Signing out clears everything loaded for that
+  // account; this does the same in that case, so the home screen cannot keep
+  // listing events that a signed-out device is not allowed to open.
+  const signedInAs = useRef<string | null>(null);
+  useEffect(() => {
+    const userId = session?.user.id ?? null;
+    if (signedInAs.current && userId !== signedInAs.current) queryClient.clear();
+    signedInAs.current = userId;
+  }, [session]);
 
   useEffect(() => {
     let cancelled = false;
