@@ -362,17 +362,13 @@ body { overflow: visible !important; margin: 0; }
 .det-div { width: 1px; align-self: stretch; margin: 2px 0; background: #232326; }
 .join-form { position: absolute; left: 20px; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 12px; }
 .join-field { display: flex; align-items: center; gap: 12px; padding: 0 16px; min-height: 60px; border-radius: 20px; background: #101012; border: 1px solid #232326; color: var(--muted); font-size: 16px; }
-.join-cta { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 62px; border-radius: 999px; background: var(--paper); color: var(--ink); font-size: 17px; font-weight: 500; margin-top: 4px; }
+/* The app's join button: white, with the violet-to-pink rim, as on the seat card. */
+.join-cta { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 62px; border-radius: 999px; border: 2px solid transparent; color: #0b0b0c; font-size: 17px; font-weight: 600; margin-top: 4px; background: linear-gradient(#fff, #fff) padding-box, conic-gradient(from 200deg, #5b35e8, #a329ec, #e548cd, #ff8a98, #fff, #ff8a98, #e548cd, #a329ec, #5b35e8) border-box; box-shadow: 0 0 18px rgba(229, 72, 205, .35); }
 
 /* Find your table */
 .scr-table { top: 40px; border-radius: 16px 16px 0 0; }
-.tb-head { display: flex; align-items: center; justify-content: space-between; padding: 20px 20px 16px; }
-.tb-x { width: 32px; height: 32px; border-radius: 50%; background: #141416; border: 1px solid #232326; display: grid; place-items: center; color: var(--ivory); }
-.tb-seat { position: absolute; left: 20px; right: 20px; top: 70px; bottom: 28px; overflow: hidden; opacity: 0; visibility: hidden; }
-.tb-seatcard { border-radius: 20px; background: #141416; border: 1px solid #232326; padding: 24px 20px; display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 8px; }
+.tb-seat { position: absolute; left: 20px; right: 20px; top: 24px; bottom: 28px; overflow: hidden; opacity: 0; visibility: hidden; }
 .tb-actions { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: 8px; }
-.btn-ivory { display: grid; place-items: center; height: 56px; border-radius: 14px; background: var(--paper); color: var(--ink); font-size: 15px; font-weight: 500; }
-.btn-quiet { display: grid; place-items: center; height: 56px; font-size: 15px; color: var(--ivory); }
 
 /* Camera */
 .cam-head { position: absolute; left: 0; right: 0; top: 58px; height: 52px; display: flex; align-items: center; padding: 0 20px; }
@@ -544,10 +540,35 @@ body { overflow: visible !important; margin: 0; }
 }
 
 /* ---------- the phone's newer screens ---------- */
+/* Find your table: the name at the top, matches with a Join, then the card. */
+.tb-find { position: absolute; left: 20px; right: 20px; top: 24px; bottom: 28px; }
+.tb-field { display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 16px; border-radius: 18px; background: #101012; border: 1px solid rgba(242, 174, 232, .55); color: #f2aee8; }
+.tb-query { font-size: 17px; color: var(--ivory); white-space: pre; }
+.tb-caret { width: 1.5px; height: 20px; margin-left: -8px; background: #f2aee8; animation: tb-blink 1s steps(1) infinite; }
+@keyframes tb-blink { 50% { opacity: 0; } }
+.tb-results { margin-top: 14px; border-radius: 22px; background: #141416; overflow: hidden; }
+.tb-row { display: flex; align-items: center; gap: 12px; min-height: 62px; padding: 0 14px; }
+.tb-row + .tb-row { box-shadow: inset 62px 1px 0 -61px #141416, inset 0 1px 0 #232326; }
+.tb-ini { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: #1c1c1f; border: 1px solid rgba(242, 174, 232, .35); color: #f2aee8; font-size: 11px; font-weight: 600; letter-spacing: .6px; }
+.tb-name { flex: 1; font-size: 16px; font-weight: 500; color: var(--ivory); }
+.tb-name b { font-weight: 500; color: #f2aee8; }
+.tb-join { height: 32px; min-width: 64px; padding: 0 16px; border-radius: 999px; display: grid; place-items: center; background: var(--ivory); color: #0b0b0c; font-size: 13px; font-weight: 600; }
+
+/* The seat card: dark glass with violet and pink light behind it, as in the app. */
+.tb-stage { position: absolute; left: 0; right: 0; top: 60px; bottom: 92px; display: grid; place-items: center; }
+.tb-halo { position: absolute; left: -24px; right: -24px; top: 18%; bottom: 18%; background: radial-gradient(60% 70% at 38% 62%, rgba(91, 53, 232, .62), rgba(91, 53, 232, 0) 70%), radial-gradient(55% 65% at 64% 36%, rgba(229, 72, 205, .46), rgba(229, 72, 205, 0) 70%); filter: blur(14px); }
+.tb-card { position: relative; width: 100%; padding: 36px 22px 32px; border-radius: 26px; overflow: hidden; text-align: center; background: linear-gradient(rgba(255, 255, 255, .07), rgba(255, 255, 255, 0) 40%), linear-gradient(rgba(91, 53, 232, 0) 45%, rgba(91, 53, 232, .16)), linear-gradient(rgba(30, 28, 36, .94), rgba(16, 15, 20, .97)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), inset 0 0 0 1px rgba(255, 255, 255, .08); }
+.tb-card-x { position: absolute; top: 12px; right: 12px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, .06); color: #a7a2ad; }
+.tb-label { margin: 0; font-size: 11px; line-height: 14px; font-weight: 500; letter-spacing: 2.8px; text-transform: uppercase; color: #a7a2ad; }
+.tb-seatword { margin: 12px 0 0; font-family: 'Isolde', serif; font-size: 52px; line-height: 58px; letter-spacing: -.4px; color: var(--ivory); }
+.tb-rule { display: block; width: 28px; height: 1px; margin: 22px auto 16px; background: rgba(245, 242, 237, .2); }
+.tb-guest { margin: 0; font-family: 'Isolde', serif; font-style: italic; font-size: 21px; line-height: 27px; color: rgba(245, 242, 237, .78); }
+.tb-sheen { position: absolute; top: -40%; bottom: -40%; left: 0; width: 42%; background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, .16), rgba(255, 255, 255, 0)); transform: rotate(20deg); opacity: 0; visibility: hidden; pointer-events: none; }
+.tb-cta { display: flex; align-items: center; justify-content: center; gap: 8px; height: 58px; border-radius: 999px; border: 2px solid transparent; color: #0b0b0c; font-size: 17px; font-weight: 600; background: linear-gradient(#fff, #fff) padding-box, conic-gradient(from 200deg, #5b35e8, #a329ec, #e548cd, #ff8a98, #fff, #ff8a98, #e548cd, #a329ec, #5b35e8) border-box; box-shadow: 0 0 18px rgba(229, 72, 205, .35); }
 .tb-toggle { position: relative; display: flex; height: 44px; padding: 4px; border-radius: 22px; background: #141416; border: 1px solid #232326; }
 .tb-toggle i { position: absolute; left: 4px; top: 4px; bottom: 4px; width: calc(50% - 4px); border-radius: 18px; background: #232326; }
 .tb-toggle span { position: relative; flex: 1; display: grid; place-items: center; font-size: 13px; font-weight: 500; color: var(--ivory); }
-.tb-plan { position: absolute; left: 0; right: 0; top: 52px; bottom: 136px; overflow: hidden; border-radius: 16px; background: #fff; opacity: 0; visibility: hidden; }
+.tb-plan { position: absolute; left: 0; right: 0; top: 60px; bottom: 92px; overflow: hidden; border-radius: 16px; background: #ebe5dd; opacity: 0; visibility: hidden; }
 .tb-plan > div { width: 100%; height: 100%; transform-origin: 0 0; }
 .tb-plan svg { display: block; width: 100%; height: 100%; }
 

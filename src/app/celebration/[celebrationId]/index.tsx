@@ -70,12 +70,14 @@ import { AppText } from '@/components/ui/text';
 import { SegmentedControl } from '@/components/forms/segmented-control';
 import {
   CloseIcon,
+  InfoIcon,
   LockIcon,
   PhotoGridIcon,
   PinIcon,
   VideoTabIcon,
 } from '@/components/ui/icons';
 import { InviteShareSheet } from '@/features/sharing/invite-share-sheet';
+import { EventInfoSheet } from '@/features/celebrations/event-info-sheet';
 import {
   archiveCelebration,
   celebrationDetailKeys,
@@ -1820,6 +1822,7 @@ export function EventDetailView({
   const [challenges, setChallenges] = useState<Challenge[]>(() => previewMode?.challenges ?? []);
   const [challengePacksIntroVisible, setChallengePacksIntroVisible] = useState(false);
   const [shareVisible, setShareVisible] = useState(false);
+  const [infoVisible, setInfoVisible] = useState(false);
   const [saveVisible, setSaveVisible] = useState(false);
   const [saveLoading, setSaveLoading] = useState(false);
   const [saveSaving, setSaveSaving] = useState(false);
@@ -4434,6 +4437,17 @@ export function EventDetailView({
               )}
             </View>
             <View style={{ flexDirection: 'row', gap: 12 }}>
+              {/* A guest's own details: their seat, and leaving. */}
+              {!isHost && !previewMode ? (
+                <Pressable
+                  style={S.navBtn}
+                  onPress={() => setInfoVisible(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Your details"
+                >
+                  <InfoIcon size={20} color="rgba(255,255,255,0.9)" />
+                </Pressable>
+              ) : null}
               <Pressable
                 style={S.navBtn}
                 onPress={() => setShareVisible(true)}
@@ -5290,6 +5304,22 @@ export function EventDetailView({
         bottomInset={insets.bottom}
         onClose={() => setShareVisible(false)}
       />
+
+      {!isHost && !previewMode ? (
+        <EventInfoSheet
+          visible={infoVisible}
+          celebrationId={celebration.id}
+          onClose={() => setInfoVisible(false)}
+          onLeft={(eventCode) => {
+            setInfoVisible(false);
+            // Anything cached under the old session would show them as still in.
+            queryClient.removeQueries({ queryKey: ['seating'] });
+            // Back to this event's own join page, as if opening the invite fresh.
+            const code = eventCode || celebration.event_code;
+            router.replace((code ? `/j/${code}` : '/j') as never);
+          }}
+        />
+      ) : null}
 
       {/* ══════════════════════════════════════════════════════
           INSTAGRAM STORY CHALLENGE VIEWER

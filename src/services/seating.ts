@@ -142,10 +142,39 @@ export async function searchSeatingByCode(eventCode: string, query: string): Pro
   }
 }
 
+/** Everyone on the plan, alphabetically: for a guest unsure of the host's spelling. */
+export type SeatingGuestList = { floorplanPath: string | null; guests: SeatingGuest[] };
+
+function readGuestList(data: any): SeatingGuestList {
+  return { floorplanPath: readFloorplanPath(data), guests: normaliseSeatingGuests(data?.guests) };
+}
+
+/** The whole list from the join screen, before the guest has a token. */
+export async function listSeatingByCode(eventCode: string): Promise<SeatingGuestList> {
+  const { data, error } = await (requireSupabase() as any).rpc('list_event_seating_by_code', {
+    p_event_code: eventCode,
+  });
+  if (error) throw error;
+  return readGuestList(data);
+}
+
+/** The whole list from inside the event. */
+export async function listGuestSeating(celebrationId: string): Promise<SeatingGuestList> {
+  const found = await loadStoredGuestSessionByCelebrationId(celebrationId);
+  if (!found) return { floorplanPath: null, guests: [] };
+  const { data, error } = await (requireSupabase() as any).rpc('list_guest_seating', {
+    p_event_code: found.slug, p_guest_token: found.session.guestToken,
+  });
+  if (error) throw error;
+  return readGuestList(data);
+}
+
 export const seatingKeys = {
   host: (celebrationId: string) => ['seating', celebrationId] as const,
   guestSearch: (celebrationId: string, query: string) => ['seating', 'guest', celebrationId, query] as const,
   codeSearch: (eventCode: string, query: string) => ['seating', 'code', eventCode, query] as const,
+  guestList: (celebrationId: string) => ['seating', 'guest', celebrationId, 'list'] as const,
+  codeList: (eventCode: string) => ['seating', 'code', eventCode, 'list'] as const,
 };
 
 const NAME_HEADERS = ['name', 'guest', 'guest name', 'full name'];

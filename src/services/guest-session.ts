@@ -270,6 +270,29 @@ export async function clearStoredGuestSession(slug: string): Promise<void> {
 }
 
 /**
+ * Forgets an event on this device, so its link starts again at the join screen.
+ * Returns the event code it was stored under, for sending the guest there.
+ *
+ * Nothing changes on the server: the guest's photos and the host's count of
+ * everyone who joined stay as they were. The device id is kept too, so if the
+ * guest joins again from this device they are matched to the same guest
+ * record rather than counted a second time.
+ */
+export async function leaveEvent(celebrationId: string): Promise<string | null> {
+  const slug = await guestSessionStorage.getEventCodeForCelebration(celebrationId);
+  if (slug) await guestSessionStorage.remove(slug);
+  const indexKey = `guest_session_celebration_${celebrationId}`;
+  try {
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.localStorage) window.localStorage.removeItem(indexKey);
+    } else {
+      await AsyncStorage.removeItem(indexKey);
+    }
+  } catch {}
+  return slug;
+}
+
+/**
  * Changes the remembered name without re-joining.
  *
  * Exposed so the event's own settings can rename the guest later — the entry
