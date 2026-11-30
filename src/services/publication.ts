@@ -113,6 +113,14 @@ export async function purchaseOrThrow(
   provider: PaymentProvider,
   productKey: string,
 ): Promise<PurchaseReceipt | null> {
+  // A store that cannot transact here at all (Android before Play Billing is
+  // configured) is not a passing outage, so it must not read "try again shortly".
+  if (!(await provider.isAvailable())) {
+    throw new PublicationError(
+      'Packages can’t be bought on this device yet. You can still create the event for free.',
+      'purchase',
+    );
+  }
   const [product] = await provider.getProducts([productKey]);
   if (!product) {
     throw new PublicationError(
@@ -184,7 +192,9 @@ export async function createServerDraft(draft: CreationDraft) {
       planForCatalogueKey(draft.planKey),
       draft.shotLimitPerGuest ?? null,
     ) as number,
-    p_camera_roll_upload_limit: draft.cameraRollUploadLimit,
+    // The package's allowance, which the draft's fixed default knew nothing of.
+    p_camera_roll_upload_limit:
+      planForCatalogueKey(draft.planKey)?.cameraRollUploadLimit ?? draft.cameraRollUploadLimit,
     p_allowed_media_types: allowedMediaTypes,
     p_reveal_mode: reveal.mode,
     p_reveal_at: reveal.revealAt ?? undefined,
@@ -222,6 +232,11 @@ export async function publishDraft(
    * are exactly the ones where this function throws.
    */
   onCelebrationCreated?: (celebrationId: string) => void,
+  /**
+   * A code the server has accepted for this package. With a discounted product
+   * the store charges that instead; without one the store is skipped.
+   */
+  promo?: { code: string; discountedProductId: string | null },
 ): Promise<PublishedEvent> {
   try {
     if (!isBackendConfigured) {
@@ -265,10 +280,20 @@ export async function publishDraft(
     // records the entitlement. The publish call below is unchanged either
     // way — a free event is published against its plan key exactly like a
     // paid one, so entitlements resolve through the same path.
+    //
+    // A code that makes the package free skips it too: the code, checked by
+    // the server below, stands in for the receipt. A discount still pays, for
+    // its own cheaper product.
     const provider = getPaymentProvider();
+    const isPaidPlan = Boolean(draft.planKey && !isFreePlanKey(draft.planKey));
+    const promoForPlan = isPaidPlan ? promo : undefined;
+    const isFreeWithPromo = Boolean(promoForPlan && !promoForPlan.discountedProductId);
     let planReceipt: PurchaseReceipt | null = null;
-    if (draft.planKey && !isFreePlanKey(draft.planKey)) {
-      planReceipt = await purchaseOrThrow(provider, draft.planKey);
+    if (isPaidPlan && !isFreeWithPromo) {
+      planReceipt = await purchaseOrThrow(
+        provider,
+        promoForPlan?.discountedProductId ?? draft.planKey!,
+      );
     }
     const addOnReceipts: (PurchaseReceipt | null)[] = [];
     for (const addOnKey of draft.addOnKeys) {
@@ -281,16 +306,45 @@ export async function publishDraft(
     // bought against the transaction that bought it. It records only —
     // entitlements stay inactive until step 5 verifies the receipt with the
     // store, so this call alone can no longer grant a paid tier.
-    const { data: publishData, error: publishError } = await client.rpc('publish_celebration', {
-      p_celebration_id: celebrationId!,
-      p_plan_key: draft.planKey ?? undefined,
-      p_add_on_keys: draft.addOnKeys,
+    const receiptFields = {
       p_platform: toDatabasePlatform(planReceipt?.platform ?? provider.platform),
       p_platform_product_id: planReceipt?.platformProductId ?? undefined,
       p_platform_transaction_id: planReceipt?.platformTransactionId ?? undefined,
-    });
+    };
+    const publishWithoutPromo = () =>
+      client.rpc('publish_celebration', {
+        p_celebration_id: celebrationId!,
+        p_plan_key: draft.planKey ?? undefined,
+        p_add_on_keys: draft.addOnKeys,
+        ...receiptFields,
+      });
+
+    // A deferred discounted purchase has no receipt to redeem the code with.
+    const redeemsPromo = Boolean(promoForPlan && (isFreeWithPromo || planReceipt));
+    let { data: publishData, error: publishError } = redeemsPromo
+      ? await client.rpc('publish_celebration_with_promo', {
+          p_celebration_id: celebrationId!,
+          p_plan_key: draft.planKey!,
+          p_code: promoForPlan!.code,
+          ...receiptFields,
+        })
+      : await publishWithoutPromo();
 
     if (publishError) throw new PublicationError(publishError.message, 'publish');
+
+    if (redeemsPromo && !(publishData as { celebration_id?: string } | null)?.celebration_id) {
+      // The code stopped working after it was applied, e.g. its last use went.
+      if (isFreeWithPromo) {
+        throw new PublicationError(
+          'That promo code can no longer be used. Choose a package to continue.',
+          'purchase',
+        );
+      }
+      // The host has already paid the discounted price, so they get what they
+      // paid for. Verification below still confirms the receipt.
+      ({ data: publishData, error: publishError } = await publishWithoutPromo());
+      if (publishError) throw new PublicationError(publishError.message, 'publish');
+    }
 
     // 5. Verify the receipt. Until this succeeds the event is published on
     // the free tier, because the server refuses to grant a paid tier on the

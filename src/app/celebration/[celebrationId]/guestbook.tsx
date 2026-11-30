@@ -4,7 +4,7 @@
  * Presentation is deliberately the challenge story viewer, so the Guestbook
  * reads as one more thing to do at the event rather than a separate feature.
  * The only visual departure is the backdrop: a challenge blurs a photo from
- * the event, and the Guestbook has no cover of its own, so it uses flat black.
+ * the event, and the Guestbook moves its own tile's gradient.
  *
  * Privacy is enforced in the database, not here. `get_guest_guestbook` returns
  * only the calling guest's own submissions and `get_host_guestbook` is gated on
@@ -26,6 +26,7 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path, Rect } from 'react-native-svg';
 
@@ -49,21 +50,34 @@ import {
 } from '@/features/celebrations/story-viewer';
 import { AudioWaveformPlayer } from '@/features/celebrations/audio-playback';
 import { FeatureGate } from '@/features/entitlements/feature-gate';
+import { upgradesForFeature } from '@/features/entitlements/event-entitlements';
+import { UpgradeSheet } from '@/features/entitlements/upgrade-sheet';
+import { useEventEntitlements } from '@/features/entitlements/use-event-entitlements';
+import { useEventFeatureSwitches } from '@/features/entitlements/use-event-feature-switches';
+import { GUESTBOOK_GRADIENT } from '@/features/celebrations/challenge-gradients';
 import { useIsEventHost } from '@/features/entitlements/use-event-role';
-import { SAMPLE_COVER, isSampleCelebrationId } from '@/features/celebrations/sample-event';
+import { isSampleCelebrationId } from '@/features/celebrations/sample-event';
 import { resolveSignedUrls } from '@/features/media/signed-url-cache';
 
 type ResolvedMessage = GuestbookMessageRecord & { signedUrl: string };
 
-/** Thickness of the gradient frame around the Guestbook. */
-const BORDER_WIDTH = 2;
+/** What `fetch*Guestbook` fills in when the host has not written their own. */
+const GUESTBOOK_DEFAULT_INSTRUCTIONS = 'Leave a message for the host.';
+
+const TEXT_SHADE_COLORS = [
+  'rgba(11, 11, 12, 0)',
+  'rgba(11, 11, 12, 0.34)',
+  'rgba(11, 11, 12, 0.34)',
+  'rgba(11, 11, 12, 0)',
+] as const;
+const TEXT_SHADE_STOPS = [0.1, 0.36, 0.7, 0.98] as const;
+const HAS_LIQUID_GLASS = isLiquidGlassAvailable() && isGlassEffectAPIAvailable();
 
 /**
  * An approximation of the display's corner radius, in points.
  *
- * The gradient frame below hugs the screen edge, so on a phone with rounded
- * corners a square frame runs straight into the display mask and loses its
- * corners. Matching the curve keeps the whole frame on screen.
+ * The glass frame below sits just inside the screen edge, so on a phone with
+ * rounded corners its curve has to follow the display's.
  *
  * Neither React Native nor Expo exposes the real radius — on iOS it is a
  * private `UIScreen` property — so this infers it from the top safe-area
@@ -94,6 +108,43 @@ function useScreenCornerRadius(): number {
   return 0;
 }
 
+/**
+ * The gallery card's clear glass over the moving gradient, shaped to the screen
+ * itself so it warps the colour along every edge. The gradient is darkened
+ * behind the text only, leaving the edges bright enough for the warp to show. Off iOS 26, and always on the
+ * web, a fine light edge stands in.
+ */
+function GuestbookGlassFrame({ cornerRadius }: { cornerRadius: number }) {
+  const frameStyle = [StyleSheet.absoluteFill, { borderRadius: cornerRadius }];
+  const borderRadius = cornerRadius;
+
+  if (HAS_LIQUID_GLASS) {
+    return (
+      <View pointerEvents="none" style={frameStyle}>
+        <GlassView
+          glassEffectStyle="clear"
+          colorScheme="dark"
+          style={[StyleSheet.absoluteFill, { borderRadius }]}
+        />
+        <LinearGradient
+          colors={TEXT_SHADE_COLORS}
+          locations={TEXT_SHADE_STOPS}
+          style={[StyleSheet.absoluteFill, { borderRadius }]}
+        />
+      </View>
+    );
+  }
+  return (
+    <View pointerEvents="none" style={[frameStyle, styles.glassFrameFallback]}>
+      <LinearGradient
+        colors={TEXT_SHADE_COLORS}
+        locations={TEXT_SHADE_STOPS}
+        style={[StyleSheet.absoluteFill, { borderRadius }]}
+      />
+    </View>
+  );
+}
+
 function GuestbookHeroIcon({ size = 32, color = '#FFFFFF' }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -119,6 +170,8 @@ function GuestbookScreenContent() {
   const [isSigningUrls, setIsSigningUrls] = useState(false);
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
   const [menuVisible, setMenuVisible] = useState(false);
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const entitlements = useEventEntitlements(String(celebrationId));
 
   const { data: detail, isLoading: isDetailLoading } = useQuery({
     queryKey: celebrationDetailKeys.detail(String(celebrationId)),
@@ -128,6 +181,21 @@ function GuestbookScreenContent() {
 
   const isHost = (detail?.viewerRole ?? 'guest') === 'host';
   const isSample = isSampleCelebrationId(String(celebrationId));
+  const messagesOpen = isSample || entitlements.has('guestbookMessages');
+  const featureSwitches = useEventFeatureSwitches(String(celebrationId));
+
+  // A guest only gets here through a link once there is nothing to leave a
+  // message in. The event's own screen no longer offers the way in.
+  const guestHasNoGuestbook =
+    Boolean(detail) &&
+    !isHost &&
+    !isSample &&
+    !entitlements.isLoading &&
+    !featureSwitches.isLoading &&
+    (!messagesOpen || !featureSwitches.guestbook);
+  useEffect(() => {
+    if (guestHasNoGuestbook) router.replace(`/celebration/${celebrationId}` as never);
+  }, [guestHasNoGuestbook, router, celebrationId]);
 
   const hostQuery = useQuery({
     queryKey: ['guestbook', 'host', String(celebrationId)],
@@ -216,16 +284,25 @@ function GuestbookScreenContent() {
     Boolean(activeMessage) && (isHost || Boolean(guestMeta?.guestToken));
 
   const description = isSample
-    ? 'Guests record a short video message for the couple. Each one is private — only the host ever sees them.'
-    : payload?.guestbook.instructions?.trim() || 'Leave a message for the host.';
+    ? 'Little video messages from guests, just for the host.'
+    : messagesOpen
+    ? payload?.guestbook.instructions?.trim() || GUESTBOOK_DEFAULT_INSTRUCTIONS
+    : // The host's view while messages are locked, where the stock invitation
+      // would be a promise with no button behind it.
+      payload?.guestbook.instructions?.trim() &&
+        payload.guestbook.instructions.trim() !== GUESTBOOK_DEFAULT_INSTRUCTIONS
+      ? payload.guestbook.instructions.trim()
+      : 'Thank you for celebrating with us.';
 
   const footnote = isSample
-    ? 'Sample album — messages from this event are not shown.'
+    ? 'On your own events, messages will appear here.'
+    : !messagesOpen
+    ? undefined
     : isHost
     ? resolvedMessages.length === 0
-      ? 'No one has left a message yet. Messages here are private to you.'
+      ? 'No messages yet. They\'ll be just for you.'
       : `${resolvedMessages.length} private message${resolvedMessages.length === 1 ? '' : 's'}, visible only to you.`
-    : 'Your message is private and only visible to the host.';
+    : 'Only the host will see this.';
 
   function openRecorder() {
     router.push({
@@ -273,35 +350,15 @@ function GuestbookScreenContent() {
 
   return (
     <View style={styles.root}>
-      <LinearGradient
-        colors={['#C13584', '#8B5CF6', '#F77737', '#FCAF45']}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={[StyleSheet.absoluteFill, { borderRadius: cornerRadius }]}
-        pointerEvents="none"
-      />
-      {/* Concentric with the frame: an inner radius one border-width smaller
-          keeps the gradient an even thickness the whole way round the curve. */}
-      <View
-        style={[
-          styles.innerRoot,
-          { borderRadius: Math.max(0, cornerRadius - BORDER_WIDTH) },
-        ]}
-      >
+      <View style={styles.innerRoot}>
         {isLoading && !payload ? (
           <View style={styles.loading}>
             <ActivityIndicator color={colours.textSecondary} />
           </View>
         ) : (
           <StoryViewer
-            // Challenges blur a photo from the event behind their intro; the
-            // Guestbook normally has no cover to do that with. The example
-            // does, so it gets the same treatment rather than flat black.
-            backdrop={
-              isSample
-                ? { kind: 'blurredImage' as const, source: SAMPLE_COVER }
-                : { kind: 'solid', color: '#0B0B0C' }
-            }
+            backdrop={{ kind: 'gradient', colors: GUESTBOOK_GRADIENT }}
+            introFrame={<GuestbookGlassFrame cornerRadius={cornerRadius} />}
             // The host picks an emoji in Guestbook settings; the book glyph is
             // the fallback for a Guestbook that has never been configured.
             icon={
@@ -322,7 +379,19 @@ function GuestbookScreenContent() {
             }}
             onDismiss={() => router.back()}
             // No CTA on the example: there is nothing to record into.
-            cta={isHost || isSample ? undefined : { label: 'Leave a message', onPress: openRecorder }}
+            // Guests record only where the package lets them; a host whose
+            // package does not is shown the way to it instead.
+            cta={
+              isSample || entitlements.isLoading
+                ? undefined
+                : isHost
+                ? messagesOpen
+                  ? undefined
+                  : { label: 'Let guests leave messages', onPress: () => setUpgradeOpen(true) }
+                : messagesOpen
+                ? { label: 'Leave a message', onPress: openRecorder }
+                : undefined
+            }
             canDeleteActive={canDeleteActive}
             onPressOverflow={() => setMenuVisible(true)}
             renderSlideCaption={(item) =>
@@ -379,6 +448,19 @@ function GuestbookScreenContent() {
         )}
       </View>
 
+      {upgradeOpen ? (
+        <UpgradeSheet
+          visible
+          celebrationId={String(celebrationId)}
+          currentPlan={entitlements.plan}
+          options={upgradesForFeature(entitlements.plan, 'guestbookMessages')}
+          feature="guestbookMessages"
+          title="Unlock Guestbook Messages"
+          onClose={() => setUpgradeOpen(false)}
+          onUpgraded={() => setUpgradeOpen(false)}
+        />
+      ) : null}
+
       <Modal
         visible={menuVisible}
         transparent
@@ -426,12 +508,14 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#0B0B0C',
   },
-  /** Inset all round so the gradient behind it reads as a border. */
   innerRoot: {
     flex: 1,
-    margin: BORDER_WIDTH,
     backgroundColor: '#0B0B0C',
     overflow: 'hidden',
+  },
+  glassFrameFallback: {
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.26)',
   },
   loading: {
     flex: 1,

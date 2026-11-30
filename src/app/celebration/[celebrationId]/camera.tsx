@@ -38,13 +38,12 @@ import {
   type UploadPhase,
 } from '@/components/feedback/upload-status';
 import { BRAND_CONFIG } from '@/config/brand';
-import { InviteShareSheet } from '@/features/sharing/invite-share-sheet';
 import {
   fetchCelebrationDetail,
   type CelebrationDetail,
   celebrationDetailKeys,
 } from '@/services/celebration-detail';
-import { colours, fontFamilies, radii, spacing, layout } from '@/design';
+import { colours, radii, spacing, layout } from '@/design';
 import { fetchMyProfile, firstNameFrom, profileKeys } from '@/services/profile';
 import { isBackendConfigured } from '@/lib/supabase/client';
 import { loadStoredGuestSessionByCelebrationId } from '@/services/guest-session';
@@ -58,6 +57,8 @@ import {
 } from '@/features/media/web-mirrored-video-track';
 import type { MediaSource } from '@/types/database';
 import { eventAllowsVideoCapture } from '@/features/media/event-media';
+import { uploadFailureCopy, type UploadFailureKind } from '@/features/media/upload-failure';
+import { useEventFeatureSwitches } from '@/features/entitlements/use-event-feature-switches';
 import { normaliseMimeType } from '@/features/media/storage-paths';
 import { useCameraAccess } from '@/features/media/camera-status';
 import { useEventEntitlements } from '@/features/entitlements/use-event-entitlements';
@@ -65,13 +66,26 @@ import { upgradesForFeature } from '@/features/entitlements/event-entitlements';
 import { UpgradeSheet } from '@/features/entitlements/upgrade-sheet';
 import { useMicrophoneStatus } from '@/features/media/microphone-status';
 import { useVisualViewportOffset } from '@/features/media/use-visual-viewport-offset';
+import { StatusBar } from 'expo-status-bar';
+import { useSharedValue } from 'react-native-reanimated';
 import {
-  ViewfinderBottomControls,
-  ViewfinderCameraRollPlusIcon,
-  ViewfinderZoomPill,
-} from '@/features/media/viewfinder-chrome';
+  CameraBodyBackdrop,
+  CameraBottomPlate,
+  CameraTopPlate,
+  ShutterHint,
+  ShutterModeChoice,
+  VIEWFINDER_MARGIN,
+  VIEWFINDER_RADIUS,
+  ViewfinderCover,
+  ViewfinderGrid,
+  bottomPlateHeight,
+  controlScale,
+  galleryThumbCentre,
+  topPlateHeight,
+} from '@/features/media/disposable-camera/camera-body';
+import { resolveSignedUrls } from '@/features/media/signed-url-cache';
+import type { FilmCounterValue } from '@/features/media/disposable-camera/film-counter';
 import {
-  ViewfinderShotCounter,
   VIEWFINDER_PILL_HEIGHT as PILL_HEIGHT,
   VIEWFINDER_PILL_INSET as PILL_INSET,
   VIEWFINDER_PILL_RADIUS as PILL_RADIUS,
@@ -132,10 +146,9 @@ type PendingChallengePost = {
   mimeType?: string | null;
 };
 
-function formatUploadFailure(mediaType: 'photo' | 'video' | 'audio', error: unknown) {
-  const fallback = `Your ${mediaType} could not be uploaded. Please try again.`;
-  if (!(error instanceof Error) || !error.message) return fallback;
-  return `${fallback}\n\n${error.message}`;
+function alertUploadFailure(kind: UploadFailureKind, error: unknown) {
+  const { title, message } = uploadFailureCopy(kind, error);
+  Alert.alert(title, message);
 }
 
 function getWebCameraVideoElement(container: unknown): HTMLVideoElement | null {
@@ -164,28 +177,30 @@ function getPreferredWebRecorderMimeType(): string | undefined {
   return candidates.find((candidate) => MediaRecorder.isTypeSupported(candidate));
 }
 
-function InlineVideoPreview({ uri, autoPlay = false }: { uri: string; autoPlay?: boolean }) {
+/**
+ * Plays the recording back as soon as it exists, on a loop, so there is never a
+ * frozen first frame to work out what to do with. Stops while it posts.
+ */
+function InlineVideoPreview({ uri, paused }: { uri: string; paused: boolean }) {
   const player = useVideoPlayer({ uri }, (instance) => {
-    instance.loop = false;
-    if (autoPlay) {
-      // Mobile browsers routinely block a non-muted, programmatic play()
-      // call unless it runs synchronously inside a direct user gesture —
-      // and mounting this preview after a recording stops never qualifies,
-      // even though a real gesture (tapping stop) triggered it moments
-      // earlier. Starting muted is the standard, reliable way around that:
-      // the browser always permits a muted autoplay. Unmuting immediately
-      // after succeeds on most engines, since the video is already playing
-      // on a screen the guest is actively interacting with; on the few
-      // engines that still hold it muted, it simply stays muted with the
-      // native controls' own volume button right there to unmute manually.
-      instance.muted = true;
-      instance.play();
-      instance.muted = false;
-      return;
-    }
+    instance.loop = true;
+    // Mobile browsers refuse a non-muted play() outside a direct user gesture,
+    // and mounting this after a recording stops never counts as one. Starting
+    // muted is always allowed; unmuting straight after works on most engines,
+    // and the rest stay muted with the volume control right there.
+    instance.muted = true;
+    instance.play();
     instance.muted = false;
-    instance.pause();
   });
+
+  useEventListener(player, 'statusChange', ({ status }) => {
+    if (status === 'readyToPlay' && !paused) player.play();
+  });
+
+  useEffect(() => {
+    if (paused) player.pause();
+    else player.play();
+  }, [paused, player]);
 
   return (
     <View style={S.inlineVideoPreviewWrap}>
@@ -202,26 +217,13 @@ function InlineVideoPreview({ uri, autoPlay = false }: { uri: string; autoPlay?:
 // ─── Layout constants ─────────────────────────────────────────────────────────
 
 /**
- * Header type metrics.
- *
- * `AppText` defaults to the `body` variant, which carries `lineHeight: 22`.
- * The header styles below raise `fontSize` past that without raising the
- * leading to match, so a 24px display serif was being squeezed into a 22px
- * line box and losing its ascenders off the top. Every font size here is
- * paired with a leading that can actually contain it.
+ * How long the counter gets to click over after a counted shot posts, before
+ * the camera hands back to the gallery: the drum's step plus its settle.
  */
-const HEADER_TITLE_SIZE = 24;
-const HEADER_TITLE_LEADING = 30;
-const HEADER_SUBTITLE_SIZE = 12;
-const HEADER_SUBTITLE_LEADING = 16;
-const HEADER_SUBTITLE_GAP = 4;
+const FRAME_ADVANCE_MS = 720;
 
-/** What the two lines genuinely occupy, plus a little slack. */
-const HEADER_CONTENT_HEIGHT =
-  HEADER_TITLE_LEADING + HEADER_SUBTITLE_GAP + HEADER_SUBTITLE_LEADING + 6;
-
-/** Clear air between the safe-area edge and the title, on every device. */
-const HEADER_TOP_GAP = 24;
+/** A hold released before the camera had begun recording: no take, no error. */
+class RecordingCancelledError extends Error {}
 
 /**
  * The two floating viewfinder controls — the photo counter and the zoom
@@ -394,7 +396,9 @@ export default function CameraScreen() {
   // The Guestbook is a distinct feature from the main gallery's photo/video
   // toggle — a host disabling video contributions for the gallery should not
   // silently break Guestbook video messages, so this bypasses that gate.
-  const videoCaptureEnabled = isGuestbookCapture || eventAllowsVideoCapture(primarySession);
+  const featureSwitches = useEventFeatureSwitches(celebrationId);
+  const videoCaptureEnabled =
+    isGuestbookCapture || (eventAllowsVideoCapture(primarySession) && featureSwitches.videos);
 
 
   // ── Upload pipeline ──
@@ -417,9 +421,39 @@ export default function CameraScreen() {
   const entitlements = useEventEntitlements(celebrationId);
   const videoUnlocked = entitlements.has('video');
   const showVideoOption = videoCaptureEnabled && (videoUnlocked || !isGuest);
+
+  /*
+   * Videos per guest. Free allows one; Stills+ any number. A guest's own
+   * uploads always come back to them in the event detail, whatever the reveal
+   * settings, so the ones they have posted can be counted from there.
+   * `videosPostedHere` covers the gap between finishing an upload and the
+   * detail refreshing, so a second recording is refused up front rather than
+   * by the server after the guest has filmed it. The server enforces the same
+   * limit either way.
+   */
+  const [videosPostedHere, setVideosPostedHere] = useState(0);
+  const videosUsed = Math.max(
+    videosPostedHere,
+    (detail?.mediaPhotos ?? []).filter((item) => item.isMine && item.mediaType === 'video').length,
+  );
+  const videosLeft =
+    isGuest && typeof entitlements.videosPerGuest === 'number'
+      ? Math.max(0, entitlements.videosPerGuest - videosUsed)
+      : null;
+  const outOfVideos = videosLeft !== null && videosLeft <= 0;
+
+  // The Guestbook recorder is only for events whose package lets guests leave
+  // messages. Its button is hidden otherwise; this covers the other ways in.
+  const guestbookClosed =
+    isGuestbookCapture &&
+    isGuest &&
+    !entitlements.isLoading &&
+    !featureSwitches.isLoading &&
+    (!entitlements.has('guestbookMessages') || !featureSwitches.guestbook);
+  useEffect(() => {
+    if (guestbookClosed) returnFromCamera();
+  }, [guestbookClosed, returnFromCamera]);
   const [videoUpgradeOpen, setVideoUpgradeOpen] = useState(false);
-  const captureMode = primarySession?.capture_mode ?? 'camera_and_library';
-  const showCameraRollAction = captureMode !== 'camera_only' && !isGuestbookCapture;
   const [guestAuth, setGuestAuth] = useState<{
     slug: string;
     guestToken: string;
@@ -431,6 +465,17 @@ export default function CameraScreen() {
   const [uploadPhase, setUploadPhase] = useState<UploadPhase | null>(null);
   const [completedUpload, setCompletedUpload] = useState<UploadMediaType | null>(null);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  /** True for the moment a counted shot's frame advances, before leaving. */
+  const [frameAdvancing, setFrameAdvancing] = useState(false);
+  /**
+   * The live preview fades up from black once the camera reports ready (or
+   * after a short fallback, so a missing event never leaves it dark).
+   */
+  const [viewfinderLive, setViewfinderLive] = useState(false);
+  useEffect(() => {
+    const fallback = setTimeout(() => setViewfinderLive(true), 900);
+    return () => clearTimeout(fallback);
+  }, []);
 
   async function confirmUploadComplete(mediaType: UploadMediaType) {
     setUploadPhase('complete');
@@ -476,7 +521,6 @@ export default function CameraScreen() {
   // camera API exposes. Web-only state; native never reads it.
   const [torchOn, setTorchOn] = useState(false);
   const [zoom, setZoom] = useState(MIN_ZOOM);
-  const [shareVisible, setShareVisible] = useState(false);
   const [challengePreviewUri, setChallengePreviewUri] = useState<string | null>(null);
   const [challengePhotoSource, setChallengePhotoSource] = useState<MediaSource>('camera');
   const [galleryPreviewUri, setGalleryPreviewUri] = useState<string | null>(null);
@@ -530,7 +574,6 @@ export default function CameraScreen() {
   const hasShownFiveLeftNoticeRef = useRef(false);
   const pinchStartDistanceRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef(MIN_ZOOM);
-  const captureModeAnim = useRef(new Animated.Value(captureType === 'video' ? 1 : 0)).current;
 
   // On web the torch and zoom are driven straight onto the live MediaStream
   // track rather than through `CameraView`'s props — see `web-camera-track`
@@ -558,7 +601,6 @@ export default function CameraScreen() {
    * correctly hidden, without the risk of hiding it when it does work.
    */
   const showFlashControl = !isWeb || facing === 'back';
-  const showPhotoLibraryAction = showCameraRollAction && captureType === 'photo';
 
   /** Guards `handleCameraMountError` against reverting `facing` in a loop. */
   const isRecoveringFacing = useRef(false);
@@ -613,16 +655,15 @@ export default function CameraScreen() {
     }
     if (!videoCaptureEnabled && captureType !== 'photo') {
       setCaptureType('photo');
+      return;
     }
-  }, [videoCaptureEnabled, captureType, isGuestbookCapture, isWeb]);
+    // The last video allowed has gone: back to photos rather than leaving the
+    // guest in a mode that would be refused.
+    if (outOfVideos && captureType === 'video' && !isRecording) {
+      setCaptureType('photo');
+    }
+  }, [videoCaptureEnabled, captureType, isGuestbookCapture, isWeb, outOfVideos, isRecording]);
 
-  useEffect(() => {
-    Animated.timing(captureModeAnim, {
-      toValue: captureType === 'video' ? 1 : 0,
-      duration: 180,
-      useNativeDriver: true,
-    }).start();
-  }, [captureModeAnim, captureType]);
 
   useEffect(() => {
     return () => {
@@ -671,39 +712,6 @@ export default function CameraScreen() {
   const flyingOpacity = useRef(new Animated.Value(1)).current;
   const [flyingThumbnailUri, setFlyingThumbnailUri] = useState<string | null>(null);
 
-  // ── Countdown Timer ──
-  const [countdown, setCountdown] = useState({
-    days: 0, hours: 0, minutes: 0,
-    isCompleted: false, isOngoing: false,
-  });
-
-  useEffect(() => {
-    if (!celebration) return;
-    const compute = () => {
-      const endsAt = primarySession?.ends_at ?? celebration.ends_at;
-      if (!endsAt) {
-        setCountdown({ days: 0, hours: 0, minutes: 0, isCompleted: false, isOngoing: true });
-        return;
-      }
-      const diff = new Date(endsAt).getTime() - Date.now();
-      if (diff <= 0) {
-        setCountdown({ days: 0, hours: 0, minutes: 0, isCompleted: true, isOngoing: false });
-        return;
-      }
-      const totalMin = Math.floor(diff / 60000);
-      const totalHrs = Math.floor(totalMin / 60);
-      setCountdown({
-        days: Math.floor(totalHrs / 24),
-        hours: totalHrs % 24,
-        minutes: totalMin % 60,
-        isCompleted: false,
-        isOngoing: false,
-      });
-    };
-    compute();
-    const t = setInterval(compute, 10000);
-    return () => clearInterval(t);
-  }, [celebration, primarySession]);
 
   // ── Load Captured Photos ──
   useEffect(() => {
@@ -728,22 +736,29 @@ export default function CameraScreen() {
   }, [celebrationId]);
 
   // ── Dynamic Dimensions & Animation Targets ──
-  // Header geometry is derived rather than guessed: HEADER_CONTENT_HEIGHT is
-  // the space the two lines of type actually occupy, and HEADER_TOP_GAP is
-  // clear air between the safe-area edge and the title. Adding them keeps the
-  // total at the 80 the viewfinder maths already assumes.
-  const headerHeight = HEADER_TOP_GAP + HEADER_CONTENT_HEIGHT;
-  const bottomPanelHeight = 115;
+  // The camera body takes a fixed top and bottom plate; the viewfinder gets
+  // everything between them.
+  // The controls are sized like a handheld object; shorter screens scale
+  // them down together so the preview keeps its room.
+  const plateScale = controlScale(screenHeight);
+  const headerHeight = topPlateHeight(insets.top, plateScale) - insets.top;
+  const bottomPanelHeight = bottomPlateHeight(insets.bottom, plateScale);
   const viewfinderHeight = screenHeight - insets.top - headerHeight - bottomPanelHeight - insets.bottom;
-  const photoButtonSize = 44;
 
   // Center coordinates of the screen/viewfinder
   const startCenterX = screenWidth / 2;
   const startCenterY = insets.top + headerHeight + viewfinderHeight / 2;
 
-  // Center coordinates of the Photos thumbnail button (bottom right)
-  const targetCenterX = screenWidth - layout.gutter - photoButtonSize / 2;
-  const targetCenterY = screenHeight - insets.bottom - bottomPanelHeight / 2;
+  // A posted frame flies into the gallery thumbnail; the counter then advances.
+  const galleryTarget = galleryThumbCentre(
+    { width: screenWidth, height: screenHeight },
+    insets.bottom,
+    plateScale,
+  );
+  const targetCenterX = galleryTarget.x;
+  const targetCenterY = galleryTarget.y;
+  /** The counter drum's position; the wind wheel is geared to it. */
+  const filmPosition = useSharedValue(0);
 
   // Offsets for the transition
   const deltaX = targetCenterX - startCenterX;
@@ -790,13 +805,17 @@ export default function CameraScreen() {
    */
   const previewViewportOffset = useVisualViewportOffset();
 
-  // Listen for keyboard show/hide to adjust spacing on iOS.
+  // Lifts the caption and Post above the keyboard. Android sends only the `Did`
+  // events, so listening for `Will` alone left the caption under the keyboard
+  // there; and being edge-to-edge, Android no longer shrinks the window for it.
   useEffect(() => {
     if (isWeb) return undefined;
-    const showListener = Keyboard.addListener('keyboardWillShow', (e) => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showListener = Keyboard.addListener(showEvent, (e) => {
       setKeyboardHeight(e.endCoordinates.height);
     });
-    const hideListener = Keyboard.addListener('keyboardWillHide', () => {
+    const hideListener = Keyboard.addListener(hideEvent, () => {
       setKeyboardHeight(0);
     });
     return () => {
@@ -850,39 +869,101 @@ export default function CameraScreen() {
     setFacing((prev) => (prev === 'back' ? 'front' : 'back'));
   }
 
-  function setCaptureMode(next: 'photo' | 'video' | 'audio') {
-    if (isRecording || next === captureType) return;
+  /** Returns whether `next` is now the capture mode. */
+  function setCaptureMode(next: 'photo' | 'video' | 'audio'): boolean {
+    if (isRecording) return false;
+    if (next === captureType) return true;
 
     // Video recording is app-only. Asking for it in a browser opens the
     // get-the-app prompt and leaves the current mode alone, rather than
     // switching into a mode the guest cannot record in.
-    //
-    // This replaces an `Alert.alert` that could never have been seen:
-    // react-native-web ships `Alert` as `static alert() {}` — a literal no-op
-    // — so the old "Video not supported here" message rendered nothing at all
-    // and the VIDEO toggle simply appeared dead on web.
     if (REQUIRE_APP_FOR_WEB_VIDEO && isWeb && next === 'video') {
       setShowGetTheAppForVideo(true);
-      return;
+      return false;
     }
 
     // The Guestbook is the only surface offering audio, and it offers nothing
     // else — every other target keeps the photo/video pair it had.
     if (isGuestbookCapture) {
-      if (next !== 'audio' && next !== 'video') return;
+      if (next !== 'audio' && next !== 'video') return false;
       setCaptureType(next);
-      return;
+      return true;
     }
-    if (!videoCaptureEnabled || next === 'audio') return;
+    if (!videoCaptureEnabled || next === 'audio') return false;
 
-    // The host may look, but not yet record. Intercepted here rather than by
-    // disabling the control, so the tap does something — it opens the way to
-    // having it — instead of nothing.
+    // The host may look, but not yet record. Holding the shutter opens the
+    // way to having video rather than doing nothing.
     if (next === 'video' && !videoUnlocked) {
       setVideoUpgradeOpen(true);
-      return;
+      return false;
+    }
+    if (next === 'video' && outOfVideos) {
+      Alert.alert(
+        'Your video is in',
+        videosLeft === 0 && entitlements.videosPerGuest === 1
+          ? "You've posted your video for this event. Keep the photos coming!"
+          : "You've posted all the videos this event allows. Keep the photos coming!",
+      );
+      return false;
     }
     setCaptureType(next);
+    return true;
+  }
+
+  /**
+   * Hold the shutter to record. The camera only switches into video mode once
+   * a hold is recognised: video mode brings the microphone into the session
+   * (and iOS's microphone indicator with it) and trades the full photo preset
+   * for a video one, so a plain tap never pays for it.
+   */
+  const canHoldForVideo =
+    !isGuestbookCapture && showVideoOption && supportsVideoRecording && !outOfVideos;
+
+  function beginHoldRecording() {
+    if (isUploading || outOfShots || videoPreview || challengePreviewUri || galleryPreviewUri) return;
+    if (!setCaptureMode('video')) return;
+    void startVideoRecording();
+  }
+
+  function endHoldRecording() {
+    if (recordingActiveRef.current) stopVideoRecording();
+  }
+
+  // Back to photographs as soon as a held take ends, so the session returns
+  // to the photo preset and lets go of the microphone.
+  useEffect(() => {
+    if (isGuestbookCapture || captureType !== 'video' || isRecording) return;
+    setCaptureType('photo');
+  }, [captureType, isGuestbookCapture, isRecording]);
+
+  /**
+   * Starts a native recording once the camera has switched into video mode.
+   * The switch is applied off the main thread after the prop changes, and
+   * until it lands the camera refuses to record at once; those refusals are
+   * retried briefly. A release that arrives while it is still starting is
+   * caught here, or by the late stop below.
+   */
+  async function recordOnceCameraIsInVideoMode() {
+    for (let attempt = 0; ; attempt += 1) {
+      if (recordingStopRequestedRef.current) throw new RecordingCancelledError();
+      const askedAt = Date.now();
+      try {
+        const recording = cameraRef.current.recordAsync({
+          maxDuration: 30,
+          codec: Platform.OS === 'ios' ? 'avc1' : undefined,
+        });
+        setTimeout(() => {
+          if (recordingStopRequestedRef.current && recordingActiveRef.current) {
+            cameraRef.current?.stopRecording?.();
+          }
+        }, 450);
+        return await recording;
+      } catch (error) {
+        const refusedOutright = Date.now() - askedAt < 250;
+        if (!refusedOutright || attempt >= 10) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
   }
 
   /**
@@ -1055,7 +1136,7 @@ export default function CameraScreen() {
       } catch (e) {
         console.error(`Failed to upload ${source} photo:`, e);
         setUploadPhase(null);
-        Alert.alert('Upload failed', formatUploadFailure('photo', e));
+        alertUploadFailure('photo', e);
         // The server never received it — only the local, session-only
         // thumbnail needs undoing.
         setPhotos(photos);
@@ -1069,7 +1150,18 @@ export default function CameraScreen() {
 
     if (!posted) return;
 
-    await confirmUploadComplete('photo');
+    if (typeof counterValue === 'number') {
+      // A counted shot: lift the preview and the posting veil so the guest
+      // sees the film counter click down to the real, refreshed count. That
+      // advance (with the gallery's own "posted" toast on arrival) is the
+      // confirmation, so the camera's tick overlay is skipped here.
+      setGalleryPreviewUri(null);
+      setUploadPhase(null);
+      setFrameAdvancing(true);
+      await new Promise<void>((resolve) => setTimeout(resolve, FRAME_ADVANCE_MS));
+    } else {
+      await confirmUploadComplete('photo');
+    }
 
     // Matches `commitVideo`'s plain-gallery success path exactly — same
     // target route, same `dismissTo`-with-`replace`-fallback shape, same
@@ -1088,7 +1180,7 @@ export default function CameraScreen() {
       router.dismissTo(galleryTarget as never);
     } else {
       router.replace(galleryTarget as never);
-    }
+    }    setFrameAdvancing(false);
   }
 
   async function commitVideo(preview: VideoPreview, captionInput?: string) {
@@ -1232,6 +1324,7 @@ export default function CameraScreen() {
         // allowance, so `shotsUsed` here would be misleading if surfaced.
         if (!effectivePreview.guestbook) {
           maybeShowGuestLimitMilestone(uploadResult.shotsUsed);
+          if (mediaKind === 'video') setVideosPostedHere(videosUsed + 1);
         }
       } else if (!isGuest && celebrationId) {
         const uploadResult = await uploadHostMedia({
@@ -1370,7 +1463,7 @@ export default function CameraScreen() {
       // `effectivePreview.uri`, if compression produced a second file) both
       // still exist on disk, so Retake still has something to discard and
       // the recording is never silently lost.
-      Alert.alert('Upload failed', formatUploadFailure(mediaKind, error));
+      alertUploadFailure(mediaKind, error);
     } finally {
       setIsUploading(false);
       setPostingStage('idle');
@@ -1488,7 +1581,7 @@ export default function CameraScreen() {
     } catch (error) {
       console.error('Failed to post challenge photo:', error);
       setUploadPhase(null);
-      Alert.alert('Upload failed', formatUploadFailure('photo', error));
+      alertUploadFailure('photo', error);
       return false;
     } finally {
       setIsUploading(false);
@@ -1591,6 +1684,8 @@ export default function CameraScreen() {
         } catch (micError) {
           console.warn('Microphone unavailable — recording video without audio.', micError);
         }
+        // Released while the browser was still asking about the microphone.
+        if (recordingStopRequestedRef.current) throw new RecordingCancelledError();
 
         // The front camera's preview is CSS-mirrored by `expo-camera`'s web
         // layer, but that is a display-only effect on the `<video>` element —
@@ -1681,10 +1776,7 @@ export default function CameraScreen() {
         return;
       }
 
-      const recording = await cameraRef.current.recordAsync({
-        maxDuration: 30,
-        codec: Platform.OS === 'ios' ? 'avc1' : undefined,
-      });
+      const recording = await recordOnceCameraIsInVideoMode();
 
       if (!recording?.uri) {
         throw new Error('The camera stopped without returning a video file.');
@@ -1711,9 +1803,10 @@ export default function CameraScreen() {
         guestbook: isGuestbookCapture,
       });
     } catch (error) {
-      console.error('Failed to record video:', error);
       stopWebMicStream();
       stopWebMirroredVideoTrack();
+      if (error instanceof RecordingCancelledError) return;
+      console.error('Failed to record video:', error);
       Alert.alert(
         'Recording failed',
         error instanceof Error ? error.message : 'We could not record that video. Please try again.',
@@ -2055,15 +2148,6 @@ export default function CameraScreen() {
 
   // ── Derived Labels ──
 
-  function getSubtitle() {
-    if (countdown.isOngoing) return 'Live';
-    if (countdown.isCompleted) return 'Event Ended';
-    const { days, hours, minutes } = countdown;
-    if (days >= 1) return `${days}d ${hours}h left`;
-    if (hours >= 1) return `${hours}h ${minutes}m left`;
-    return `${minutes}m left`;
-  }
-
   /**
    * Shown before recording starts, while the mode needs audio and we already
    * know the mic isn't available — `unknown` is deliberately silent here,
@@ -2090,13 +2174,84 @@ export default function CameraScreen() {
   // computed from uploads that actually reached `ready`, so a failed or
   // abandoned upload never costs an allowance. It does not apply to a host
   // contributing to their own event, so `remainingPhotos` stays null for a
-  // host: no counter renders, and nothing is ever "out of shots" for them.
+  // host, and nothing is ever "out of shots" for them.
   const shotsUsed = detail?.guestShotsUsed ?? 0;
   const remainingPhotos =
     isGuest && limit !== null && Boolean(detail) ? limit - shotsUsed : null;
   const outOfShots = remainingPhotos !== null && remainingPhotos <= 0;
-  const latestPhotoUri = photos.length > 0 ? photos[0].uri : null;
-  const latestPhotoId = photos.length > 0 ? photos[0].id ?? null : null;
+  // A host still sees the roll their guests get: the event's allowance, less
+  // the photos the host has posted themselves. It counts down the same way,
+  // but only as a display; it never stops the host shooting.
+  const hostShotsLeft =
+    !isGuest && limit !== null && detail
+      ? limit -
+        (detail.mediaPhotos ?? []).filter((item) => item.isMine && item.mediaType !== 'video').length
+      : null;
+  // What the film counter shows: the shots left on a limited event (a
+  // guest's real allowance, or the host's view of it); no limit on an
+  // unlimited event or in the Guestbook; blank only until the event loads.
+  const counterValue: FilmCounterValue = isGuestbookCapture
+    ? '∞'
+    : remainingPhotos !== null
+      ? remainingPhotos
+      : hostShotsLeft !== null
+        ? hostShotsLeft
+        : detail
+          ? '∞'
+          : null;
+  // The counter holds still while a shot is out of sight under its preview or
+  // posting, so its advance happens where the guest can see it.
+  const holdCounter =
+    Boolean(galleryPreviewUri || challengePreviewUri || videoPreview) || uploadPhase !== null;
+
+  // The gallery thumbnail: the shot just taken here, or else the newest shot
+  // of the guest's own in the event (their own, so reveal settings hold).
+  const latestOwnMedia =
+    (detail?.mediaPhotos ?? [])
+      .filter((item) => item.isMine)
+      .map((item) => ({
+        id: item.id,
+        capturedAt: item.capturedAt ?? '',
+        path: item.thumbnailStoragePath ?? (item.mediaType === 'video' ? null : item.storagePath),
+      }))
+      .filter((item): item is { id: string; capturedAt: string; path: string } => Boolean(item.path))
+      .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))[0] ?? null;
+  const latestOwnPath = latestOwnMedia?.path ?? null;
+  const [latestOwnUrl, setLatestOwnUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!latestOwnPath || !isBackendConfigured) {
+      setLatestOwnUrl(null);
+      return;
+    }
+    let cancelled = false;
+    resolveSignedUrls('event-media', [latestOwnPath])
+      .then((urls) => {
+        if (!cancelled) setLatestOwnUrl(urls.get(latestOwnPath) ?? null);
+      })
+      .catch(() => {
+        // No thumbnail is fine: the glyph stands in for it.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [latestOwnPath]);
+  const galleryThumbUri = photos[0]?.uri ?? latestOwnUrl;
+  const galleryOpenPhotoId = photos[0]?.id ?? latestOwnMedia?.id ?? null;
+
+  function openGallery() {
+    const target = {
+      pathname: '/celebration/[celebrationId]',
+      params: {
+        celebrationId: String(celebrationId),
+        ...(galleryOpenPhotoId ? { openPhotoId: galleryOpenPhotoId } : {}),
+      },
+    };
+    if (router.canDismiss()) {
+      router.dismissTo(target as never);
+      return;
+    }
+    router.replace(target as never);
+  }
 
 
 
@@ -2181,57 +2336,40 @@ export default function CameraScreen() {
 
   return (
     <View style={S.root}>
+      <CameraBodyBackdrop />
+
       {uploadPhase || completedUpload ? (
         <UploadStatus
           phase={uploadPhase ?? 'complete'}
           mediaType={completedUpload ?? (postingStage === 'idle' ? 'photo' : videoPreview?.kind ?? 'video')}
-          mode="overlay"
         />
       ) : null}
 
-      {/* 1. Header Bar */}
-      <View
-        style={[
-          S.header,
-          {
-            height: insets.top + headerHeight,
-            // The safe-area inset is cleared in full before the gap is added,
-            // so the title starts below the notch/island on every screen size.
-            paddingTop: insets.top + HEADER_TOP_GAP,
-          },
-        ]}
-      >
-        {/* Hidden while a video is actively recording, same as the Photos
-            button below — this is the header's exit control, and with it
-            gone the shutter is the only way to stop a take. A same-sized
-            spacer keeps the centred title from shifting. */}
-        {isRecording && captureType === 'video' ? (
-          <View style={S.headerBtn} />
-        ) : (
-          <Pressable
-            onPress={returnFromCamera}
-            style={S.headerBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Back to event gallery"
-          >
-            <CloseChevron />
-          </Pressable>
-        )}
+      {/* The camera owns the whole screen, as a camera does. */}
+      <StatusBar hidden />
 
-        <View style={S.headerTitleGroup}>
-          <AppText style={S.headerTitle} numberOfLines={1}>
-            {isGuestbookCapture ? 'Guestbook' : celebration?.title ?? 'Event'}
-          </AppText>
-          <AppText style={S.headerSubtitle}>
-            {isGuestbookCapture
-              ? (isAudioCapture ? 'Audio message' : 'Video message')
-              : getSubtitle()}
-          </AppText>
-        </View>
-
-        {/* Symmetrical placeholder for centering the title */}
-        <View style={{ width: 38 }} />
-      </View>
+      {/* 1. Top plate: flip and flash, the event, and the wind wheel. The
+          close control hides while a video is actively recording — with it
+          gone the shutter is the only way to stop a take. */}
+      <CameraTopPlate
+        topInset={insets.top}
+        scale={plateScale}
+        title={isGuestbookCapture ? 'Guestbook' : celebration?.title ?? 'Event'}
+        showClose={!(isRecording && captureType === 'video')}
+        onClose={returnFromCamera}
+        flashMode={
+          isAudioCapture || !showFlashControl
+            ? undefined
+            : isWeb
+              ? (torchOn ? 'on' : 'off')
+              : flash
+        }
+        onFlash={toggleFlash}
+        showFlip={!isAudioCapture}
+        flipDisabled={isRecording}
+        onFlip={toggleFacing}
+        filmPosition={filmPosition}
+      />
 
       {/* Headless. Mounted only in audio mode so the microphone is never held
           open while the guest is shooting video. */}
@@ -2244,7 +2382,7 @@ export default function CameraScreen() {
         />
       ) : null}
 
-      {/* 2. Full-Screen Camera View Container */}
+      {/* 2. The viewfinder: as large as the controls allow */}
       <View
         ref={cameraContainerRef}
         style={[
@@ -2308,20 +2446,21 @@ export default function CameraScreen() {
           // so a later, unrelated failure gets its own revert attempt.
           onCameraReady={() => {
             isRecoveringFacing.current = false;
+            setViewfinderLive(true);
           }}
         />
         )}
+
+        {/* The scene fades up from black as the camera opens. */}
+        <ViewfinderCover open={viewfinderLive || isAudioCapture} />
+
+        {isAudioCapture ? null : <ViewfinderGrid />}
 
         {/* Shutter Animation Overlay */}
         <Animated.View 
           style={[StyleSheet.absoluteFill, S.shutterFlash, { opacity: shutterFlashOpacity }]} 
           pointerEvents="none" 
         />
-
-        {/* Remaining Photos Limit Tag */}
-        {!isGuestbookCapture && remainingPhotos !== null && (
-          <ViewfinderShotCounter value={remainingPhotos} />
-        )}
 
         {isRecording ? (
           <View style={S.recordingPill}>
@@ -2358,62 +2497,6 @@ export default function CameraScreen() {
           </View>
         ) : null}
 
-        {/* Camera-roll action — mirrors the shots-left tag on the opposite
-            corner. Visible only when capture_mode allows a library source;
-            no separate toggle, this reads the same setting the shots-left
-            count and the shutter's own capture_mode gate already use. */}
-        {showPhotoLibraryAction && (
-          <Animated.View
-            style={[
-              S.cameraRollTagWrap,
-              {
-                opacity: captureModeAnim.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [1, 0],
-                }),
-                transform: [{
-                  translateY: captureModeAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [0, 8],
-                  }),
-                }],
-              },
-            ]}
-          >
-            <Pressable
-              onPress={handlePickFromLibrary}
-              disabled={outOfShots || isUploading}
-              style={[S.cameraRollTag, (outOfShots || isUploading) && { opacity: 0.4 }]}
-              accessibilityRole="button"
-              accessibilityLabel="Add photo from camera roll"
-            >
-              <ViewfinderCameraRollPlusIcon size={20} />
-            </Pressable>
-          </Animated.View>
-        )}
-
-        {/* Zoom Selector Controls */}
-        {/* `zoomContainer` spans the full viewfinder width (`left: 0, right:
-            0`) to centre its pill child, but that leaves its own invisible
-            hit-testable bounds covering the corners too — silently
-            swallowing taps on the camera-roll button underneath, at the same
-            zIndex but earlier in this file's paint order. `box-none` makes
-            only the pill itself (and its buttons) touchable, not the empty
-            width around it. */}
-        {/* Nothing to zoom without a lens. */}
-        <View
-          style={[S.zoomContainer, isAudioCapture && { display: 'none' }]}
-          pointerEvents="box-none"
-        >
-          <ViewfinderZoomPill
-            options={ZOOM_OPTIONS}
-            activeLabel={
-              ZOOM_OPTIONS.find((option) => option.value === nearestZoomOptionValue(zoom))?.label
-              ?? ZOOM_OPTIONS[0].label
-            }
-            onSelect={(value) => setZoom(clampCameraZoom(value))}
-          />
-        </View>
       </View>
 
       {videoPreview ? (
@@ -2429,7 +2512,7 @@ export default function CameraScreen() {
               {/* `autoPlay` is web-only by explicit instruction — native's
                   call site is untouched here, so its behaviour cannot
                   change. */}
-              <InlineVideoPreview uri={videoPreview.uri} autoPlay={isWeb} />
+              <InlineVideoPreview uri={videoPreview.uri} paused={isUploading} />
               <View style={S.challengePreviewScrim} pointerEvents="none" />
             </>
           )}
@@ -2624,104 +2707,68 @@ export default function CameraScreen() {
         </View>
       ) : null}
 
-      {/* 3. Bottom Controls Panel */}
-      <View style={[S.bottomPanel, { minHeight: bottomPanelHeight + insets.bottom, paddingBottom: insets.bottom }]}>
-        <ViewfinderBottomControls
-          flashMode={
-            isAudioCapture || !showFlashControl
-              ? undefined
-              : isWeb
-                ? (torchOn ? 'on' : 'off')
-                : flash
-          }
-          onFlash={toggleFlash}
-          showFlip={!isAudioCapture}
-          flipDisabled={isRecording}
-          onFlip={toggleFacing}
-          captureType={captureType}
-          recording={isRecording}
-          captureDisabled={(outOfShots && !isGuestbookCapture) || isUploading}
-          onCapture={handleCapture}
-          showInvite={!isGuestbookCapture}
-          onInvite={() => setShareVisible(true)}
-          showGallery={!isGuestbookCapture && !(isRecording && captureType === 'video')}
-          gallerySource={latestPhotoUri ? { uri: latestPhotoUri } : undefined}
-          onGallery={() => {
-            const target = {
-              pathname: '/celebration/[celebrationId]',
-              params: {
-                celebrationId: String(celebrationId),
-                ...(latestPhotoId ? { openPhotoId: latestPhotoId } : {}),
-              },
-            };
+      {/* 3. Bottom plate: zoom and the gallery, the shutter, and the film counter. Tap the
+          shutter for a photo; hold it to record where the event takes video.
+          The Guestbook records on a tap instead, and chooses audio or video
+          under the shutter. */}
+      <CameraBottomPlate
+        bottomInset={insets.bottom}
+        scale={plateScale}
+        gallery={
+          isGuestbookCapture || (isRecording && captureType === 'video')
+            ? undefined
+            : { uri: galleryThumbUri, onPress: openGallery }
+        }
+        zoom={
+          isAudioCapture
+            ? undefined
+            : {
+                levels: ZOOM_OPTIONS,
+                activeIndex: Math.max(
+                  0,
+                  ZOOM_OPTIONS.findIndex((option) => option.value === nearestZoomOptionValue(zoom)),
+                ),
+                onSelect: (index) => setZoom(clampCameraZoom(ZOOM_OPTIONS[index].value)),
+              }
+        }
+        shutter={{
+          glyph: isGuestbookCapture ? 'record' : 'plus',
+          onTap: () => void handleCapture(),
+          onHoldStart: canHoldForVideo ? beginHoldRecording : undefined,
+          onHoldEnd: endHoldRecording,
+          recording: isRecording,
+          recordingProgress:
+            1 - recordingRemainingMs / (isAudioCapture ? MAX_AUDIO_DURATION_MS : MAX_VIDEO_DURATION_MS),
+          disabled: (outOfShots && !isGuestbookCapture) || isUploading,
+          accessibilityLabel: isGuestbookCapture
+            ? (isRecording ? `Stop ${captureType} recording` : `Start ${captureType} recording`)
+            : (isRecording ? 'Stop video recording' : 'Take photo'),
+          accessibilityHint: canHoldForVideo ? 'Hold to record a video' : undefined,
+        }}
+        counter={counterValue}
+        holdCounter={holdCounter}
+        filmPosition={filmPosition}
+        hint={
+          isGuestbookCapture ? (
+            <ShutterModeChoice
+              options={[
+                { key: 'audio', label: 'Audio' },
+                { key: 'video', label: 'Video' },
+              ] as const}
+              value={captureType === 'audio' ? 'audio' : 'video'}
+              onChange={setCaptureMode}
+              disabled={isRecording}
+            />
+          ) : isRecording && captureType === 'video' ? (
+            <ShutterHint>Release to finish</ShutterHint>
+          ) : canHoldForVideo ? (
+            <ShutterHint>Hold for video</ShutterHint>
+          ) : null
+        }
+      />
 
-            if (router.canDismiss()) {
-              router.dismissTo(target as never);
-              return;
-            }
-            router.replace(target as never);
-          }}
-        />
-
-        {/* The Guestbook swaps the left mode for audio; every other target
-            keeps photo/video, and only when there is a choice worth showing.
-            `showVideoOption` already folds in `videoCaptureEnabled`, so a
-            guest on a photo-only event drops out here and gets no rail at
-            all — a one-option selector reading "PHOTO" is not a choice, it
-            is a label for the only thing they can do. The host keeps the
-            rail either way; for them the dimmed VIDEO is the upsell. */}
-        {isGuestbookCapture || showVideoOption ? (
-          <View style={S.captureModeRail}>
-            <View style={S.captureModeLabelRow}>
-              <Animated.View
-                style={[
-                  S.captureModeSelection,
-                  {
-                    transform: [{
-                      translateX: captureModeAnim.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [0, 74],
-                      }),
-                    }],
-                  },
-                ]}
-              />
-              {(isGuestbookCapture
-                ? ([
-                    { key: 'audio', label: 'AUDIO' },
-                    { key: 'video', label: 'VIDEO' },
-                  ] as const)
-                : ([
-                    { key: 'photo', label: 'PHOTO' },
-                    { key: 'video', label: 'VIDEO' },
-                  ] as const)
-              ).map((option) => (
-                <Pressable
-                  key={option.key}
-                  onPress={() => setCaptureMode(option.key)}
-                  disabled={isRecording}
-                  style={S.captureModeTapTarget}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Switch to ${option.label.toLowerCase()} mode`}
-                >
-                  <AppText
-                    style={[
-                      S.captureModeLabel,
-                      captureType === option.key && S.captureModeLabelActive,
-                      isRecording && { opacity: 0.45 },
-                      // Visible but quieter — the host can see the mode
-                      // exists, and tapping it says how to get it.
-                      option.key === 'video' && !videoUnlocked && { opacity: 0.5 },
-                    ]}
-                  >
-                    {option.label}
-                  </AppText>
-                </Pressable>
-              ))}
-            </View>
-          </View>
-        ) : null}
-      </View>
+      {/* Holds every control still while a posted frame advances. */}
+      {frameAdvancing ? <View style={StyleSheet.absoluteFill} /> : null}
 
       {/*
         The same upgrade surface the gallery uses — not a camera-specific
@@ -2734,11 +2781,11 @@ export default function CameraScreen() {
           celebrationId={String(celebrationId)}
           currentPlan={entitlements.plan}
           options={upgradesForFeature(entitlements.plan, 'video')}
+          feature="video"
           title="Unlock Video"
           onClose={() => setVideoUpgradeOpen(false)}
           onUpgraded={() => {
             setVideoUpgradeOpen(false);
-            setCaptureType('video');
           }}
         />
       ) : null}
@@ -2763,17 +2810,6 @@ export default function CameraScreen() {
             ]}
           />
         </View>
-      )}
-
-      {/* 5. Invite Modal */}
-      {celebration && (
-        <InviteShareSheet
-          visible={shareVisible}
-          eventName={celebration.title}
-          eventCode={celebration.event_code}
-          bottomInset={insets.bottom}
-          onClose={() => setShareVisible(false)}
-        />
       )}
 
       {/* 6. Get-the-app prompt — video recording is app-only. */}
@@ -2871,50 +2907,12 @@ export default function CameraScreen() {
     width: '100%',
   },
 
-  // ── Header ──
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: layout.gutter,
-    backgroundColor: '#0B0B0C',
-    zIndex: 10,
-  },
-  headerBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerTitleGroup: {
-    flex: 1,
-    alignItems: 'center',
-    marginHorizontal: spacing.md,
-  },
-  headerTitle: {
-    fontFamily: fontFamilies.display,
-    fontSize: HEADER_TITLE_SIZE,
-    // Explicit, because the inherited `body` leading of 22 is shorter than
-    // this font size and was cropping the ascenders.
-    lineHeight: HEADER_TITLE_LEADING,
-    color: '#FFFFFF',
-    textAlign: 'center',
-  },
-  headerSubtitle: {
-    fontFamily: 'InstrumentSans_400Regular',
-    fontSize: HEADER_SUBTITLE_SIZE,
-    lineHeight: HEADER_SUBTITLE_LEADING,
-    color: 'rgba(255, 255, 255, 0.5)',
-    letterSpacing: 0.8,
-    marginTop: HEADER_SUBTITLE_GAP,
-  },
-
   // ── Viewfinder ──
   viewfinderContainer: {
-    marginHorizontal: 12,
-    borderRadius: 28,
+    marginHorizontal: VIEWFINDER_MARGIN,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    borderRadius: VIEWFINDER_RADIUS,
     overflow: 'hidden',
     position: 'relative',
     backgroundColor: '#000000',
@@ -3108,55 +3106,6 @@ export default function CameraScreen() {
     right: 0,
     alignItems: 'center',
     zIndex: 20,
-  },
-  // ── Bottom Panel ──
-  bottomPanel: {
-    backgroundColor: '#0B0B0C',
-    justifyContent: 'flex-end',
-    paddingHorizontal: layout.gutter,
-    paddingTop: spacing.sm,
-  },
-  shutterRow: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  captureModeRail: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: spacing.sm,
-    marginBottom: spacing.md,
-  },
-  captureModeLabelRow: {
-    position: 'relative',
-    width: 148,
-    height: 28,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  captureModeSelection: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    width: 74,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-  },
-  captureModeTapTarget: {
-    width: 74,
-    height: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  captureModeLabel: {
-    fontFamily: 'InstrumentSans_600SemiBold',
-    fontSize: 12,
-    letterSpacing: 0.9,
-    color: 'rgba(255,255,255,0.58)',
-  },
-  captureModeLabelActive: {
-    color: '#FFFFFF',
   },
   // ── Flying Thumbnail ──
   flyingThumbnail: {

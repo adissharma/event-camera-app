@@ -14,7 +14,7 @@ import {
   UIManager,
   useWindowDimensions,
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, {
@@ -44,6 +44,7 @@ import { ShimmerButton } from '@/components/ui/shimmer-button';
 import { CelebrationIcon, PersonIcon, PhotoGridIcon } from '@/components/ui/icons';
 import { SlideToConfirm } from '@/components/forms/slide-to-confirm';
 import { useAuth } from '@/features/auth/context';
+import { SignInSheet } from '@/features/auth/sign-in-sheet';
 import { resetToUnauthenticatedRoot } from '@/lib/navigation/session-root';
 import {
   celebrationKeys,
@@ -62,9 +63,18 @@ import {
   MOMENTS_SLIDER_GRADIENT,
 } from '@/design';
 import { AlbumPreviewCard } from '@/features/celebrations/cards/album-preview-card';
+import { isSampleCelebrationId } from '@/features/celebrations/sample-event';
 import { useCoverSource } from '@/features/celebrations/cover-source';
 import { Toast } from '@/components/feedback/toast';
 import { clearDeletedAccountLocalState, deleteMyAccount } from '@/services/account';
+
+/**
+ * Where tapping an event goes. The sample album opens on the wrap-up film a
+ * host sees when their event ends, which then hands over to its gallery.
+ */
+function eventHref(id: string): Href {
+  return isSampleCelebrationId(id) ? '/sample-reveal' : `/celebration/${id}`;
+}
 
 /**
  * How long the "moved to Trash" confirmation stays up.
@@ -296,45 +306,58 @@ function HomeUpcomingEventCard({
   onContentHeight?: (height: number) => void;
   onPress: () => void;
 }) {
-  const coverSource = useCoverSource(celebration.coverStoragePath);
+  // No stock photo while the host's own cover is on its way: the black behind
+  // the card is a better wait than someone else's picture.
+  const coverSource = useCoverSource(celebration.coverStoragePath, null);
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Open ${celebration.title}`}
       onPress={onPress}
-      style={({ pressed }) => [{ width, height }, pressed && styles.cardPressed]}
+      style={{ width, height }}
     >
-      <Image source={coverSource} style={StyleSheet.absoluteFill} resizeMode="cover" />
-      {/* Keeps the time, logo and profile button readable on a bright cover. */}
-      <LinearGradient
-        colors={['rgba(0,0,0,0.55)', 'rgba(0,0,0,0)']}
-        style={styles.upcomingHeroTopFade}
-        pointerEvents="none"
-      />
-      {/* Only enough to hold the title: the photograph carries on to the foot. */}
-      <LinearGradient
-        colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.3)', 'rgba(0,0,0,0.65)']}
-        locations={[0.5, 0.74, 1]}
-        style={StyleSheet.absoluteFill}
-        pointerEvents="none"
-      />
-      <View
-        style={[styles.upcomingHeroContent, { bottom: contentBottom }]}
-        onLayout={(event) => onContentHeight?.(event.nativeEvent.layout.height)}
-      >
-        <AppText
-          variant="displayLarge"
-          style={styles.upcomingHeroTitle}
-          numberOfLines={3}
-        >
-          {celebration.title}
-        </AppText>
-        <OrganicCountdownPill
-          label={formatUpcomingTimeLeft(celebration)}
-          gradientId={`upcoming-countdown-${celebration.id}`}
-        />
-      </View>
+      {({ pressed }) => (
+        <>
+          {coverSource ? (
+            <Image source={coverSource} style={StyleSheet.absoluteFill} resizeMode="cover" />
+          ) : null}
+          {/* Keeps the time, logo and profile button readable on a bright cover. */}
+          <LinearGradient
+            colors={['rgba(0,0,0,0.55)', 'rgba(0,0,0,0)']}
+            style={styles.upcomingHeroTopFade}
+            pointerEvents="none"
+          />
+          {/* Only enough to hold the title: the photograph carries on to the foot. */}
+          <LinearGradient
+            colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.3)', 'rgba(0,0,0,0.65)']}
+            locations={[0.5, 0.74, 1]}
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
+          />
+          <View
+            style={[styles.upcomingHeroContent, { bottom: contentBottom }]}
+            onLayout={(event) => onContentHeight?.(event.nativeEvent.layout.height)}
+          >
+            <AppText
+              variant="displayLarge"
+              style={styles.upcomingHeroTitle}
+              numberOfLines={3}
+            >
+              {celebration.title}
+            </AppText>
+            <OrganicCountdownPill
+              label={formatUpcomingTimeLeft(celebration)}
+              gradientId={`upcoming-countdown-${celebration.id}`}
+            />
+          </View>
+          {/* A dark layer rather than a lower opacity, so a press can only ever
+              darken the card and never show anything through it. */}
+          {pressed ? (
+            <View style={[StyleSheet.absoluteFill, styles.cardPressedScrim]} pointerEvents="none" />
+          ) : null}
+        </>
+      )}
     </Pressable>
   );
 }
@@ -511,12 +534,10 @@ export default function HomeScreen() {
   const handledTrashParamRef = useRef<string | null>(null);
   const previousEventIdsRef = useRef<string[] | null>(null);
 
-  // Redirect to welcome screen if not authenticated
-  useEffect(() => {
-    if (isBackendConfigured && !isRestoring && !isSignedIn) {
-      resetToUnauthenticatedRoot(router);
-    }
-  }, [isBackendConfigured, isRestoring, isSignedIn, router]);
+  // Signed out, this is still the dashboard: the empty state and the example
+  // album. The profile button signs in instead of opening a profile.
+  const [signInVisible, setSignInVisible] = useState(false);
+  const [isOnPreviousAlbums, setIsOnPreviousAlbums] = useState(false);
 
   // Queries
   const { data: celebrations, isLoading: isLoadingCelebrations } = useQuery({
@@ -578,7 +599,7 @@ export default function HomeScreen() {
           key={celebration.id}
           celebration={celebration}
           width={completedCardWidth}
-          onPress={() => router.push(`/celebration/${celebration.id}`)}
+          onPress={() => router.push(eventHref(celebration.id))}
         />
       ))}
     </View>
@@ -699,7 +720,7 @@ export default function HomeScreen() {
           width={screenWidth}
           height={screenHeight}
           contentBottom={bottomChrome + spacing.base}
-          onPress={() => router.push(`/celebration/${upcomingEvents[0].id}`)}
+          onPress={() => router.push(eventHref(upcomingEvents[0].id))}
         />
       ) : (
         <>
@@ -727,7 +748,7 @@ export default function HomeScreen() {
                       : { ...heights, [celebration.id]: height },
                   )
                 }
-                onPress={() => router.push(`/celebration/${celebration.id}`)}
+                onPress={() => router.push(eventHref(celebration.id))}
               />
             ))}
           </Animated.ScrollView>
@@ -767,8 +788,18 @@ export default function HomeScreen() {
 
   return (
     <View style={styles.container}>
+      <SignInSheet
+        visible={signInVisible}
+        reason="account"
+        onClose={() => setSignInVisible(false)}
+        onSignedIn={() => setSignInVisible(false)}
+      />
       {ALBUMS_NAVIGATION === 'swipe' ? (
-        <DashboardPages previous={albumsSection} headerHeight={headerHeight}>
+        <DashboardPages
+          previous={albumsSection}
+          headerHeight={headerHeight}
+          onPreviousChange={setIsOnPreviousAlbums}
+        >
           {upcomingEventCovers}
           {hasUpcomingEvents ? null : (
             <View
@@ -788,6 +819,8 @@ export default function HomeScreen() {
       {/* 1. Header Toolbar (Separator border line removed) */}
       <View
         onLayout={(event) => setHeaderHeight(event.nativeEvent.layout.height)}
+        // Lets a tap between the corners reach Previous albums' nudge beneath.
+        pointerEvents="box-none"
         style={[
           styles.header,
           (ALBUMS_NAVIGATION === 'swipe' || (hasUpcomingEvents && !isShowingPrevious)) &&
@@ -795,11 +828,12 @@ export default function HomeScreen() {
           { paddingTop: insets.top + spacing.sm },
         ]}
       >
+        {/* Hidden rather than removed on Previous albums, so + keeps its corner. */}
         <ExpoImage
           source={require('../../assets/brand/dashboard-logo.png')}
-          style={styles.dashboardLogo}
+          style={[styles.dashboardLogo, isOnPreviousAlbums && styles.invisible]}
           contentFit="contain"
-          accessible
+          accessible={!isOnPreviousAlbums}
           accessibilityLabel="Stills"
         />
 
@@ -813,8 +847,9 @@ export default function HomeScreen() {
           makes something. Profile is the way to everything else.
         */}
         <View style={styles.headerActions}>
+          {isOnPreviousAlbums ? null : (
           <Pressable
-            onPress={() => setProfileModalVisible(true)}
+            onPress={() => (isSignedIn ? setProfileModalVisible(true) : setSignInVisible(true))}
             style={styles.headerProfileBtn}
             hitSlop={6}
             accessibilityRole="button"
@@ -822,9 +857,11 @@ export default function HomeScreen() {
           >
             <PersonIcon size={22} color="#FFFFFF" />
           </Pressable>
+          )}
 
-          {/* The empty state's own button is the one way to create until then. */}
-          {upcomingEvents.length > 0 ? (
+          {/* The empty state's own button is the one way to create until then,
+              except from Previous albums, where that button is out of sight. */}
+          {upcomingEvents.length > 0 || isOnPreviousAlbums ? (
             <Pressable
               onPress={() => router.push('/create')}
               style={styles.headerPlusBtn}
@@ -1106,6 +1143,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: 0,
   },
   hidden: { display: 'none' },
+  /** Keeps its space, unlike `hidden`. */
+  invisible: { opacity: 0 },
   headerOverCover: {
     position: 'absolute',
     top: 0,
@@ -1202,8 +1241,8 @@ const styles = StyleSheet.create({
     borderRadius: 3,
     backgroundColor: colours.textPrimary,
   },
-  cardPressed: {
-    opacity: 0.88,
+  cardPressedScrim: {
+    backgroundColor: 'rgba(0,0,0,0.12)',
   },
   upcomingHeroTopFade: {
     position: 'absolute',

@@ -86,23 +86,28 @@ describe('hero entitlement rows', () => {
   it('describes Small Event on the same pattern', () => {
     const rows = planFeatureRows(getPaywallPlan('small_event')!);
     expect(rows[0]!.label).toBe('25 guests');
-    expect(rows.map((r) => r.included)).toEqual([true, true, true, false, false, false]);
+    expect(rows[2]!.label).toBe('No seating plan');
+    expect(rows.map((r) => r.included)).toEqual([true, true, false, false, false, false]);
   });
 
   it('never marks an unavailable feature as included', () => {
     for (const plan of PAYWALL_PLANS) {
       const rows = planFeatureRows(plan);
       expect(rows[3]!.included).toBe(plan.videos);
-      expect(rows[4]!.included).toBe(plan.guestbook);
+      expect(rows[4]!.included).toBe(plan.guestbookMessages);
       expect(rows[5]!.included).toBe(plan.challenges);
     }
   });
 
-  it('includes the seating plan on every plan, free included', () => {
+  it('keeps the seating plan for Stills Lite and above', () => {
     for (const plan of PAYWALL_PLANS) {
       const seating = planFeatureRows(plan).find((row) => row.key === 'seating');
-      expect(seating).toEqual({ key: 'seating', label: 'Seating plan', included: true });
+      expect(seating?.included).toBe(plan.seating);
     }
+    expect(getPaywallPlan('free')!.seating).toBe(false);
+    expect(getPaywallPlan('small_event')!.seating).toBe(false);
+    expect(getPaywallPlan('stories')!.seating).toBe(true);
+    expect(getPaywallPlan('stories_plus')!.seating).toBe(true);
   });
 });
 

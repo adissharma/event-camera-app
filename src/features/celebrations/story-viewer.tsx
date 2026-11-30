@@ -4,7 +4,7 @@
  * Both features present the same thing: an intro slide that explains the brief,
  * followed by one slide per submission, with tap-to-advance, swipe up or down to
  * dismiss, and a per-slide overflow menu. They differ only in their backdrop
- * (Challenges blur a cover photo, the Guestbook is flat black) and their copy,
+ * (Challenges blur a cover photo, the Guestbook has a moving gradient) and their copy,
  * so everything else lives here rather than in two places.
  *
  * `activeSlideIndex` is controlled by the caller because the owner of the
@@ -13,15 +13,18 @@
  * gesture are internal — nothing outside needs to read them.
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  BackHandler,
   Dimensions,
+  Easing,
   Image,
   Platform,
   Pressable,
   StyleSheet,
+  useWindowDimensions,
   View,
   type ImageSourcePropType,
 } from 'react-native';
@@ -34,12 +37,13 @@ import ReanimatedAnimated, {
 import { PanGestureHandler } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useEventListener } from 'expo';
+import { LinearGradient } from 'expo-linear-gradient';
 import { VideoView, useVideoPlayer } from 'expo-video';
-import Svg, { Circle, Path } from 'react-native-svg';
+import Svg, { Circle, Defs, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 
 import { AppText } from '@/components/ui/text';
 import { CloseIcon } from '@/components/ui/icons';
-import { fontFamilies, radii, spacing } from '@/design';
+import { fontFamilies, radii, spacing, useMotion } from '@/design';
 import { swipeDismissDirection } from '@/lib/gestures/swipe-dismiss';
 
 const ABSOLUTE_FILL = {
@@ -255,6 +259,180 @@ export function StoryVideoSlide({
   );
 }
 
+// ── Backdrop ──
+
+function useDrift(value: Animated.Value, halfCycleMs: number, enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return;
+    const swing = (toValue: number) =>
+      Animated.timing(value, {
+        toValue,
+        duration: halfCycleMs,
+        easing: Easing.inOut(Easing.sin),
+        useNativeDriver: true,
+      });
+    const loop = Animated.loop(Animated.sequence([swing(1), swing(0)]));
+    loop.start();
+    return () => loop.stop();
+  }, [enabled, halfCycleMs, value]);
+}
+
+function BlurredBackdrop({ source }: { source: ImageSourcePropType }) {
+  return (
+    <Image
+      source={source}
+      style={[ABSOLUTE_FILL, { width: '100%', height: '100%' }]}
+      resizeMode="cover"
+      blurRadius={35}
+    />
+  );
+}
+
+/**
+ * Offset from the centre, and how much of the pool's colour remains there. A bell
+ * curve, so no pool ever shows an outline: only ever a change of colour.
+ */
+const POOL_STOPS = [
+  ['0', 1],
+  ['0.2', 0.88],
+  ['0.4', 0.6],
+  ['0.6', 0.3],
+  ['0.8', 0.08],
+  ['1', 0],
+] as const;
+
+/** One soft pool of colour, wandering around a point on the screen. */
+function GradientPool({
+  color,
+  peakOpacity = 0.95,
+  sizeFraction,
+  centre,
+  travel,
+  halfCycleMs,
+  moves,
+}: {
+  color: string;
+  peakOpacity?: number;
+  /** Across, as a fraction of the screen's longer side. */
+  sizeFraction: number;
+  /** Where it rests, as fractions of the screen. */
+  centre: { x: number; y: number };
+  /** How far it wanders either way, as fractions of the screen. */
+  travel: { x: number; y: number };
+  /** Unequal between the axes, so its path keeps changing rather than tracing one line. */
+  halfCycleMs: { x: number; y: number };
+  moves: boolean;
+}) {
+  const { width, height } = useWindowDimensions();
+  const gradientId = `gradient-pool-${useId().replace(/:/g, '')}`;
+  // From an end of the swing: a loop resets to its starting value each time round,
+  // so starting anywhere else makes the pool jump back there.
+  const [x] = useState(() => new Animated.Value(0));
+  const [y] = useState(() => new Animated.Value(0));
+  useDrift(x, halfCycleMs.x, moves);
+  useDrift(y, halfCycleMs.y, moves);
+
+  const size = Math.max(width, height) * sizeFraction;
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={{
+        position: 'absolute',
+        width: size,
+        height: size,
+        left: width * centre.x - size / 2,
+        top: height * centre.y - size / 2,
+        transform: [
+          {
+            translateX: x.interpolate({
+              inputRange: [0, 1],
+              outputRange: [-width * travel.x, width * travel.x],
+            }),
+          },
+          {
+            translateY: y.interpolate({
+              inputRange: [0, 1],
+              outputRange: [-height * travel.y, height * travel.y],
+            }),
+          },
+        ],
+      }}
+    >
+      <Svg width={size} height={size}>
+        <Defs>
+          <RadialGradient id={gradientId} cx="50%" cy="50%" r="50%">
+            {POOL_STOPS.map(([offset, strength]) => (
+              <Stop
+                key={offset}
+                offset={offset}
+                stopColor={color}
+                stopOpacity={peakOpacity * strength}
+              />
+            ))}
+          </RadialGradient>
+        </Defs>
+        <Rect width={size} height={size} fill={`url(#${gradientId})`} />
+      </Svg>
+    </Animated.View>
+  );
+}
+
+/**
+ * The Guestbook tile's gradient, at the size of the screen and in motion: its own
+ * diagonal underneath, with pools of the same three colours and its soft highlight
+ * wandering over it. Built from views rather than a Skia shader so that it runs
+ * unchanged in the App Clip and on the web.
+ */
+function GradientBackdrop({ colors }: { colors: readonly [string, string, string] }) {
+  const { reduceMotion } = useMotion();
+  const moves = !reduceMotion;
+
+  return (
+    <View style={[ABSOLUTE_FILL, { overflow: 'hidden' }]} pointerEvents="none">
+      <LinearGradient
+        colors={colors}
+        locations={[0, 0.52, 1]}
+        start={{ x: 0.08, y: 0.08 }}
+        end={{ x: 0.92, y: 0.92 }}
+        style={ABSOLUTE_FILL}
+      />
+      <GradientPool
+        color={colors[1]}
+        sizeFraction={1.3}
+        centre={{ x: 0.3, y: 0.32 }}
+        travel={{ x: 0.42, y: 0.2 }}
+        halfCycleMs={{ x: 4300, y: 6100 }}
+        moves={moves}
+      />
+      <GradientPool
+        color={colors[2]}
+        sizeFraction={1.15}
+        centre={{ x: 0.72, y: 0.7 }}
+        travel={{ x: 0.5, y: 0.26 }}
+        halfCycleMs={{ x: 5300, y: 3900 }}
+        moves={moves}
+      />
+      <GradientPool
+        color={colors[0]}
+        sizeFraction={1.05}
+        centre={{ x: 0.75, y: 0.22 }}
+        travel={{ x: 0.45, y: 0.24 }}
+        halfCycleMs={{ x: 6700, y: 4700 }}
+        moves={moves}
+      />
+      <GradientPool
+        color="#FFFFFF"
+        peakOpacity={0.12}
+        sizeFraction={0.9}
+        centre={{ x: 0.22, y: 0.14 }}
+        travel={{ x: 0.3, y: 0.12 }}
+        halfCycleMs={{ x: 5900, y: 4100 }}
+        moves={moves}
+      />
+    </View>
+  );
+}
+
 // ── Viewer ──
 
 export type StorySlideItem = {
@@ -269,14 +447,16 @@ export type StorySlideItem = {
 
 /**
  * The intro slide's backdrop. Challenges blur a still from the event; the
- * Guestbook has no cover of its own and uses flat black instead.
+ * Guestbook moves its tile's gradient.
  */
 export type StoryBackdrop =
   | { kind: 'blurredImage'; source: ImageSourcePropType }
-  | { kind: 'solid'; color: string };
+  | { kind: 'gradient'; colors: readonly [string, string, string] };
 
 export type StoryViewerProps = {
   backdrop: StoryBackdrop;
+  /** Drawn over the intro slide's backdrop, beneath its text. */
+  introFrame?: ReactNode;
   /** Rendered inside the hero's ring on the intro slide. */
   icon: ReactNode;
   title: string;
@@ -307,6 +487,7 @@ export type StoryViewerProps = {
 
 export function StoryViewer({
   backdrop,
+  introFrame,
   icon,
   title,
   description,
@@ -345,6 +526,19 @@ export function StoryViewer({
   // cross the bridge — the swipe stays smooth while a video decodes.
   const dragY = useSharedValue(0);
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Android's back gesture closes the story, as the close button does. The story
+  // is drawn over the screen that opened it rather than being a screen itself, so
+  // without this, back skipped past it and left the event altogether.
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      onDismissRef.current();
+      return true;
+    });
+    return () => subscription.remove();
+  }, []);
   useEffect(
     () => () => {
       if (dismissTimerRef.current !== null) clearTimeout(dismissTimerRef.current);
@@ -415,14 +609,9 @@ export function StoryViewer({
       <ReanimatedAnimated.View style={[S.overlay, overlayAnimatedStyle]}>
         {activeSlideIndex === 0 ? (
           backdrop.kind === 'blurredImage' ? (
-            <Image
-              source={backdrop.source}
-              style={[ABSOLUTE_FILL, { width: '100%', height: '100%' }]}
-              resizeMode="cover"
-              blurRadius={35}
-            />
+            <BlurredBackdrop source={backdrop.source} />
           ) : (
-            <View style={[ABSOLUTE_FILL, { backgroundColor: backdrop.color }]} />
+            <GradientBackdrop colors={backdrop.colors} />
           )
         ) : customSlide ? (
           customSlide
@@ -452,10 +641,17 @@ export function StoryViewer({
             ABSOLUTE_FILL,
             {
               backgroundColor:
-                activeSlideIndex === 0 ? 'rgba(0, 0, 0, 0.40)' : 'rgba(11, 11, 12, 0.25)',
+                activeSlideIndex === 0
+                  ? // Dark enough already. The usual scrim only muddies the colours.
+                    backdrop.kind === 'gradient'
+                    ? 'rgba(0, 0, 0, 0.08)'
+                    : 'rgba(0, 0, 0, 0.40)'
+                  : 'rgba(11, 11, 12, 0.25)',
             },
           ]}
         />
+
+        {activeSlideIndex === 0 ? introFrame : null}
 
         <View style={ABSOLUTE_FILL} pointerEvents="box-none">
           <View style={{ flex: 1, flexDirection: 'row' }} pointerEvents="box-none">

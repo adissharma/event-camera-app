@@ -78,9 +78,9 @@ describe('shotLimitForPlan', () => {
   });
 
   it('holds a smaller package to its allowance', () => {
-    expect(shotLimitForPlan(free, null)).toBe(20);
-    expect(shotLimitForPlan(free, 36)).toBe(20);
-    expect(shotLimitForPlan(free, 10)).toBe(10);
+    expect(shotLimitForPlan(free, null)).toBe(10);
+    expect(shotLimitForPlan(free, 36)).toBe(10);
+    expect(shotLimitForPlan(free, 5)).toBe(5);
   });
 
   it('leaves the choice alone when the package is unknown', () => {

@@ -14,6 +14,7 @@ import type {
 import { resolveThemeId } from '@/services/themes';
 import {
   SAMPLE_EVENT,
+  SAMPLE_DISPLAYED_PHOTO_COUNT,
   SAMPLE_CELEBRATION_ID,
   isSampleCelebrationId,
   sampleCapturedAt,
@@ -231,13 +232,17 @@ function sampleCelebrationDetail(): CelebrationDetail {
       name: 'Main event',
       status: 'closed',
       ends_at: SAMPLE_EVENT.endsAt,
+      reveal_mode: 'instant',
+      reveal_at: null,
+      gallery_visibility: 'all_guests',
     } as unknown as EventSessionRow,
     metrics: {
       guestsJoined: SAMPLE_EVENT.guestsJoined,
       // Derived, never stated: a contributor count larger than the number of
       // distinct names on the photos would be visibly untrue.
       contributors: new Set(SAMPLE_EVENT.photos.map((photo) => photo.displayName)).size,
-      photos: SAMPLE_EVENT.photos.length,
+      // TEMPORARY for the marketing video — see SAMPLE_DISPLAYED_PHOTO_COUNT.
+      photos: SAMPLE_DISPLAYED_PHOTO_COUNT,
     },
     // The Guestbook is part of what the example is showing off.
     hasAudioGuestbook: true,

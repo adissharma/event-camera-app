@@ -28,6 +28,8 @@ export interface DashboardPagesProps {
   previous: ReactNode;
   /** The height of the header floating over both pages. */
   headerHeight: number;
+  /** Told when the second page is settled on, or left. */
+  onPreviousChange?: (isOnPrevious: boolean) => void;
 }
 
 /** The hint's full height, for the first page to keep its content clear of. */
@@ -71,7 +73,12 @@ function Chevron({ direction }: { direction: 'up' | 'down' }) {
  * the first snaps to the second, and dragging down from the top of the second's
  * list snaps back. Left and right are left free for whatever the first page holds.
  */
-export function DashboardPages({ children, previous, headerHeight }: DashboardPagesProps) {
+export function DashboardPages({
+  children,
+  previous,
+  headerHeight,
+  onPreviousChange,
+}: DashboardPagesProps) {
   const { height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const motion = useMotion();
@@ -82,6 +89,7 @@ export function DashboardPages({ children, previous, headerHeight }: DashboardPa
   const dragStart = useSharedValue(0);
   const startedOnPrevious = useSharedValue(false);
   const movesPage = useSharedValue(false);
+  const directionDecided = useSharedValue(false);
   const scrollY = useSharedValue(0);
   const bounce = useSharedValue(0);
 
@@ -97,12 +105,13 @@ export function DashboardPages({ children, previous, headerHeight }: DashboardPa
   const settle = useCallback(
     (previousPage: boolean) => {
       setIsOnPrevious(previousPage);
+      onPreviousChange?.(previousPage);
       offset.value = withTiming(previousPage ? -screenHeight : 0, {
         duration: durationMs,
         easing: easing.standard,
       });
     },
-    [durationMs, offset, screenHeight],
+    [durationMs, offset, onPreviousChange, screenHeight],
   );
 
   const onScroll = useAnimatedScrollHandler((event) => {
@@ -117,18 +126,28 @@ export function DashboardPages({ children, previous, headerHeight }: DashboardPa
         // A sideways swipe belongs to the events on the first page.
         .failOffsetX([-12, 12])
         .simultaneousWithExternalGesture(scroll)
-        .onStart((event) => {
+        .onStart(() => {
           scheduleOnRN(setIsVerticalSwipe, true);
           dragStart.value = offset.value;
           startedOnPrevious.value = offset.value <= -screenHeight / 2;
+          directionDecided.value = false;
+          movesPage.value = false;
+        })
+        .onChange((event) => {
           // Decided once, for the whole swipe. Upwards from the first page, or
           // downwards from the top of the list. Anything else scrolls the list,
           // even if that carries it to its top: only a fresh swipe goes back.
-          movesPage.value = startedOnPrevious.value
-            ? scrollY.value <= 0 && event.translationY > 0
-            : event.translationY < 0;
-        })
-        .onChange((event) => {
+          //
+          // Read on the first movement rather than in `onStart`: Android
+          // reports a translation of 0 at activation (iOS is already past the
+          // activation offset), which would rule every swipe out there.
+          if (!directionDecided.value) {
+            if (event.translationY === 0) return;
+            directionDecided.value = true;
+            movesPage.value = startedOnPrevious.value
+              ? scrollY.value <= 0 && event.translationY > 0
+              : event.translationY < 0;
+          }
           if (!movesPage.value) return;
           offset.value = Math.min(Math.max(dragStart.value + event.translationY, -screenHeight), 0);
         })
@@ -144,6 +163,7 @@ export function DashboardPages({ children, previous, headerHeight }: DashboardPa
           scheduleOnRN(setIsVerticalSwipe, false);
         }),
     [
+      directionDecided,
       dragStart,
       movesPage,
       offset,
@@ -186,6 +206,11 @@ export function DashboardPages({ children, previous, headerHeight }: DashboardPa
     opacity: interpolate(offset.value, [-screenHeight * 0.2, 0], [0, 1], 'clamp'),
     transform: [{ translateY: bounce.value }],
   }));
+  // The same hop, the other way up: down towards the page, then back.
+  const backHintStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(offset.value, [-screenHeight, -screenHeight * 0.8], [1, 0], 'clamp'),
+    transform: [{ translateY: -bounce.value }],
+  }));
 
   return (
     <GestureDetector gesture={pan}>
@@ -220,19 +245,31 @@ export function DashboardPages({ children, previous, headerHeight }: DashboardPa
                   <AppText variant="button" style={S.previousTitle} accessibilityRole="header">
                     Previous albums
                   </AppText>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Back to current events"
-                    onPress={() => settle(false)}
-                    hitSlop={12}
-                  >
-                    <Chevron direction="down" />
-                  </Pressable>
                 </View>
                 {previous}
               </Animated.ScrollView>
             </GestureDetector>
           </View>
+        </Animated.View>
+
+        {/* On the header's line, level with its + button, now the logo and profile
+            have made room for it. */}
+        <Animated.View
+          pointerEvents={isOnPrevious ? 'box-none' : 'none'}
+          style={[S.hintWrap, { top: insets.top + spacing.sm }, backHintStyle]}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Back to upcoming events"
+            onPress={() => settle(false)}
+            hitSlop={12}
+            style={S.hint}
+          >
+            <Chevron direction="up" />
+            <AppText variant="bodySmall" style={S.hintLabel}>
+              Upcoming events
+            </AppText>
+          </Pressable>
         </Animated.View>
 
         <Animated.View
@@ -246,10 +283,10 @@ export function DashboardPages({ children, previous, headerHeight }: DashboardPa
             hitSlop={12}
             style={S.hint}
           >
-            <Chevron direction="up" />
             <AppText variant="bodySmall" style={S.hintLabel}>
               Previous albums
             </AppText>
+            <Chevron direction="down" />
           </Pressable>
         </Animated.View>
       </View>
@@ -280,7 +317,7 @@ const S = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: layout.gutter,
-    paddingTop: spacing.base,
+    paddingTop: spacing.xs,
     paddingBottom: spacing.lg,
   },
   previousTitle: {

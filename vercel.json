@@ -79,6 +79,14 @@
       "destination": "/host/sign-in.html"
     },
     {
+      "source": "/host/new",
+      "destination": "/host/new.html"
+    },
+    {
+      "source": "/host/created",
+      "destination": "/host/created.html"
+    },
+    {
       "source": "/host/:celebrationId",
       "destination": "/host/%5BcelebrationId%5D/index.html"
     },

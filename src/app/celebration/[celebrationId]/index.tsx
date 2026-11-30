@@ -10,6 +10,7 @@ import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, typ
 import {
   Animated,
   ActivityIndicator,
+  BackHandler,
   Easing,
   FlatList,
   InteractionManager,
@@ -54,6 +55,7 @@ import { isBackendConfigured, requireSupabase } from '@/lib/supabase/client';
 import {
   SAMPLE_COVER,
   SAMPLE_PHOTOS,
+  SAMPLE_DISPLAYED_PHOTO_COUNT,
   isSampleCelebrationId,
   sampleAssetUri,
   sampleCapturedAt,
@@ -89,7 +91,7 @@ import { deleteGuestPhoto } from '@/services/guest-media-upload';
 import { deleteHostPhoto } from '@/services/media-delete';
 import { celebrationKeys } from '@/services/celebrations';
 import { listThemes, themeKeys } from '@/services/themes';
-import { EventRevealModal } from '@/components/feedback/event-reveal-modal';
+import { EventWrapUp } from '@/features/celebrations/reveal/event-wrap-up';
 import { CoverGlass } from '@/components/ui/cover-glass';
 import { EventGlass, EVENT_GLASS_RADIUS } from '@/components/ui/event-glass';
 import { swipeDismissDirection } from '@/lib/gestures/swipe-dismiss';
@@ -107,6 +109,7 @@ import {
   formatRevealCountdownWords,
 } from '@/features/celebrations/reveal/state';
 import { useRevealModal } from '@/features/celebrations/reveal/use-reveal-modal';
+import { useRatingPrompt } from '@/features/celebrations/reveal/use-rating-prompt';
 import { serverNow } from '@/services/server-time';
 import { IS_APP_CLIP, LOCALE_CONFIG } from '@/config/app-config';
 import { syncLiveActivity } from '@/services/live-activity';
@@ -136,11 +139,19 @@ import {
   hasSeenChallengePacksIntro,
   markChallengePacksIntroSeen,
 } from '@/features/celebrations/challenge-packs-intro-modal';
-import { ChallengesEmptyCard } from '@/features/celebrations/challenges-empty-card';
+import {
+  ChallengeAddTile,
+  ChallengeGhostTile,
+  ChallengesEmptyCaption,
+  EMPTY_STRIP_EXAMPLES,
+  useChallengesEmptyDismissed,
+} from '@/features/celebrations/challenges-empty-strip';
+import { CHALLENGE_GRADIENTS } from '@/features/celebrations/challenge-gradients';
 import { useEventCountdown } from '@/features/celebrations/event-countdown';
 import { EventStatStrip } from '@/features/celebrations/event-stat-strip';
 import { useCoverSource, FALLBACK_COVER } from '@/features/celebrations/cover-source';
 import { useEventEntitlements } from '@/features/entitlements/use-event-entitlements';
+import { useEventFeatureSwitches } from '@/features/entitlements/use-event-feature-switches';
 import {
   entitlementsForPlan,
   upgradesForFeature,
@@ -241,14 +252,6 @@ const CHIP_STRIP_GAP = 4;
 // 0–100 square. Give their SVG canvas breathing room instead of clipping the
 // interesting part of the silhouette at its boundary.
 const CHALLENGE_BLOB_BLEED = 4;
-const CHALLENGE_GRADIENTS = [
-  ['#1A0A42', '#5A2FC7', '#FF6A55'],
-  ['#082B74', '#2860C8', '#E53C96'],
-  ['#230A4F', '#5A21A8', '#D03B85'],
-  ['#8C184E', '#8C1EC1', '#351674'],
-  ['#0B4D65', '#293F9D', '#7421B8'],
-  ['#C53B5C', '#9621C7', '#F67B3D'],
-] as const;
 // A consistent footprint, with individually shaped Bezier edges that give
 // each tile a subtle, floating blob silhouette.
 const CHALLENGE_BLOB_PATHS = [
@@ -497,7 +500,7 @@ export interface PhotoItem {
   id?: string;
   /**
    * `uri` stays the real image URL even while locked — this flag alone
-   * drives the blur + lock icon (see `visiblePhotos`), so what's blurred is
+   * drives the blur + lock icon (see `visibleGalleryItems`), so what's blurred is
    * genuinely the photo itself, not a substituted placeholder.
    */
   locked?: boolean;
@@ -1656,9 +1659,17 @@ export function EventDetailView({
    */
   const guestbookUnlocked = entitlements.has('guestbook');
   const challengesUnlocked = entitlements.has('challenges');
-  const showGuestbook = isHost
-    ? detail.hasAudioGuestbook !== false || !guestbookUnlocked
-    : guestbookUnlocked && detail.hasAudioGuestbook !== false;
+  // What the package allows is one question; whether the host wants it at this
+  // event is another, and switching it off hides it from them too.
+  const featureSwitches = useEventFeatureSwitches(celebration.id);
+  const showGuestbook =
+    (featureSwitches.guestbook || !guestbookUnlocked) &&
+    (isHost
+      ? detail.hasAudioGuestbook !== false || !guestbookUnlocked
+      : // A Guestbook guests can't write in is only a cover page, so they don't get one.
+        (entitlements.has('guestbookMessages') || detail.isSample === true) &&
+        guestbookUnlocked &&
+        detail.hasAudioGuestbook !== false);
 
   // Guests only, and only once the host has seated someone or added a floor
   // plan: hosts manage seating from Manage Event, and an empty lookup is a
@@ -1778,13 +1789,28 @@ export function EventDetailView({
   const viewerRevealMode = hostRevealPending ? hostSession?.host_reveal_mode : primarySession?.reveal_mode;
   const viewerRevealAt = hostRevealPending ? hostSession?.host_reveal_at : primarySession?.reveal_at;
 
+  // Until the reveal, a photo is obscured for everyone who can see it at all,
+  // including the guest who took it. The server only sends a guest their own
+  // photos during that time, so blurring the real image is safe.
+  const guestRevealPending =
+    viewerRole !== 'host' &&
+    !canViewerSeePhotos({
+      now: serverNow(),
+      revealAt: primarySession?.reveal_at,
+      revealMode: primarySession?.reveal_mode,
+    });
+  const revealPending = hostRevealPending || guestRevealPending;
+
   const visibleGalleryItems = useMemo(
     () =>
       photos
-        .map((p) => (hostRevealPending ? { ...p, locked: true } : p))
+        .map((p) => (revealPending ? { ...p, locked: true } : p))
         .filter((p) => {
           if (isHost) return true;
           if (p.isMine) return true;
+          // The example album shows its whole reception locked, so the grid
+          // reads as a full event waiting on its reveal rather than an empty one.
+          if (detail.isSample) return true;
           return !primarySession?.reveal_at || new Date(primarySession.reveal_at).getTime() <= Date.now();
         })
         .sort((a, b) => {
@@ -1796,7 +1822,7 @@ export function EventDetailView({
           if (aPin && bPin && aTime !== bTime) return bTime - aTime;
           return 0;
         }),
-    [photos, isHost, primarySession?.reveal_at],
+    [photos, isHost, detail.isSample, primarySession?.reveal_at, revealPending],
   );
   const heroPhotosOnly = useMemo(
     () => visibleGalleryItems.filter((p) => p.mediaType !== 'video'),
@@ -1809,7 +1835,20 @@ export function EventDetailView({
   // Keep the Video tab discoverable for every event while video availability
   // is being opened up. The future entitlement check belongs here, rather
   // than in the tab rendering, when premium-only visibility returns.
-  const showMediaTabs = true;
+  /**
+   * Video is a Stills+ feature. A host below it still gets the tab, locked, so
+   * they find out what they are missing. A guest never sees a paywall: they have
+   * nothing to buy, so the tab only appears when the event takes video or already
+   * has some, and is never locked for them.
+   *
+   * Switched off, guests lose the tab outright, including any videos already
+   * posted. The host keeps it only while there are videos to look after.
+   */
+  const videosLocked = isHost && !entitlements.has('video');
+  const videosSwitchedOff = entitlements.has('video') && !featureSwitches.videos;
+  const showMediaTabs = videosSwitchedOff
+    ? isHost && heroVideosOnly.length > 0
+    : isHost || entitlements.has('video') || heroVideosOnly.length > 0;
   /**
    * Which of the two lists above the hero viewer is currently paging
    * through. Set once, when a photo is tapped open (see `handlePhotoPress`),
@@ -1820,6 +1859,14 @@ export function EventDetailView({
   const [heroMediaTrack, setHeroMediaTrack] = useState<'photo' | 'video'>('photo');
   const heroNavPhotos = heroMediaTrack === 'video' ? heroVideosOnly : heroPhotosOnly;
   const [challenges, setChallenges] = useState<Challenge[]>(() => previewMode?.challenges ?? []);
+  // Switched off, Challenges leave the event page entirely: no tiles for
+  // guests and no suggestions for the host. A locked event still shows the
+  // add tile, since that is how the host finds out they exist.
+  const challengesOn = featureSwitches.challenges || !challengesUnlocked;
+  const visibleChallenges = challengesOn ? challenges : [];
+  /** A host with no challenges yet sees example tiles and an add slot in the strip. */
+  const showChallengesEmpty = isHost && challengesOn && challenges.length === 0;
+  const [challengesEmptyDismissed, dismissChallengesEmpty] = useChallengesEmptyDismissed(celebration.id);
   const [challengePacksIntroVisible, setChallengePacksIntroVisible] = useState(false);
   const [shareVisible, setShareVisible] = useState(false);
   const [infoVisible, setInfoVisible] = useState(false);
@@ -1917,6 +1964,20 @@ export function EventDetailView({
   }, []);
 
   const loadChallengeSubmissions = useCallback(async (challenge: Challenge) => {
+    // The example album's photos are bundled, so there is nothing to sign.
+    if (isSampleCelebrationId(String(celebration.id))) {
+      return SAMPLE_PHOTOS.filter((photo) => photo.challengeId === challenge.id).map((photo) => ({
+        id: photo.id,
+        uri: sampleAssetUri(photo.source),
+        takenBy: photo.displayName,
+        postedAt: sampleCapturedAt(photo),
+        submissionId: photo.id,
+        challengeId: challenge.id,
+        isMine: false,
+        mediaType: 'photo' as const,
+      }));
+    }
+
     if (isBackendConfigured && detail?.challengePhotos) {
       const matching = detail.challengePhotos
         .filter((item) => item.challengeId === challenge.id)
@@ -2653,18 +2714,6 @@ export function EventDetailView({
         return remainingMs === null ? null : formatRevealCountdownWords(remainingMs);
       })();
 
-  // For a guest, get_guest_gallery already applies the real rule
-  // server-side: while locked, the only rows it ever returns are that
-  // guest's own (see the RPC's WHERE clause — everyone else's are excluded
-  // outright, not filtered here). For a host, RLS already scoped the read to
-  // their own event, and seeing your own event's photos early is exactly
-  // what being the host means. Either way, blurring the real image rather
-  // than substituting a placeholder is correct and safe for both roles now
-  // that both load real data — see the loader effect above.
-  const visiblePhotos = isGalleryLocked
-    ? photos.map((p) => ({ ...p, locked: true }))
-    : photos;
-
   // ── End-of-event reveal ───────────────────────────────────────────
 
   // Scoped per viewer so a host and a guest on one device each get their own
@@ -2697,18 +2746,24 @@ export function EventDetailView({
     revealMode: viewerRevealMode,
     viewerCanSeePhotos,
     ready: Boolean(primarySession),
+    // The example album replays its summary on every visit — it is what a
+    // prospective host is there to see.
+    remember: !detail.isSample,
     refresh: () =>
       queryClient.refetchQueries({
         queryKey: celebrationDetailKeys.detail(celebration.id),
       }),
   });
+  // The example album's summary is the wrap-up film it opens on (see
+  // app/sample-reveal.tsx), so the modal never covers its gallery.
+  const revealVisible = reveal.visible && !detail.isSample;
 
   // One small lift and settle on the way in, which shows the glass warping the
   // cover behind it. Once per visit: coming back from the camera does not repeat it.
   const { reduceMotion } = useMotion();
   const cardBounce = useRef(new Animated.Value(0)).current;
   const hasCardBounced = useRef(false);
-  const canCardBounce = previewMode ? Boolean(previewMode.isPageVisible) : !reveal.visible;
+  const canCardBounce = previewMode ? Boolean(previewMode.isPageVisible) : !revealVisible;
   useEffect(() => {
     if (!canCardBounce || reduceMotion || hasCardBounced.current) return;
     const bounce = Animated.sequence([
@@ -2762,7 +2817,7 @@ export function EventDetailView({
   // The real photographs, blurred by the modal rather than substituted. A
   // placeholder grid would undercut the whole point of the moment.
   const revealThumbnails = useMemo(
-    () => photos.slice(0, 8).map((photo) => getPhotoSource(photo.uri)),
+    () => photos.slice(0, 9).map((photo) => getPhotoSource(photo.uri)),
     [photos],
   );
 
@@ -2789,6 +2844,15 @@ export function EventDetailView({
   const heroCommitOffsetRef = useRef(0);
   const lastOpenedPhotoIdRef = useRef<string | null>(null);
   const [heroMenuVisible, setHeroMenuVisible] = useState(false);
+
+  useRatingPrompt({
+    enabled: viewerRole === 'host' && isHost && !previewMode && !detail.isSample,
+    paused: revealVisible || heroVisible || shareVisible || saveVisible || recapVisible,
+    endsAt: primarySession?.ends_at ?? celebration.ends_at,
+    revealAt: primarySession?.reveal_at,
+    revealMode: primarySession?.reveal_mode,
+    photoCount: photos.length,
+  });
 
   // Two independent reasons to disable the native swipe-back gesture here,
   // covering two different moments:
@@ -3208,6 +3272,20 @@ export function EventDetailView({
     });
   }
 
+  // Android's back gesture closes the photo or video, as swiping it away does.
+  // The viewer is drawn over the gallery rather than being a screen of its own,
+  // so without this, back left the event and landed on the dashboard.
+  const closeHeroViewerRef = useRef(closeHeroViewer);
+  closeHeroViewerRef.current = closeHeroViewer;
+  useEffect(() => {
+    if (!heroVisible) return undefined;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      closeHeroViewerRef.current();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [heroVisible]);
+
   // Keep responder stable via useRef to avoid jank on every swipe, but use
   // separate refs to keep handlers current. A responder built with
   // `useRef(...).current` captures stale state at init (heroIndex=0,
@@ -3466,6 +3544,12 @@ export function EventDetailView({
       return;
     }
     setChallengePacksIntroVisible(true);
+  }
+
+  /** Every part of the empty challenge strip opens challenges, or the upgrade first. */
+  function openChallengesFromEmpty() {
+    if (challengesUnlocked) void handleAddChallenge();
+    else requestUpgrade('challenges', 'Unlock Challenges', handleAddChallenge);
   }
 
   async function handleChallengePacksGetStarted() {
@@ -4087,17 +4171,27 @@ export function EventDetailView({
     [galleryPageX, galleryTab, screenWidth],
   );
 
+  // Videos switched off while they were being looked at.
+  useEffect(() => {
+    if (!showMediaTabs && galleryTab === 'videos') settleGalleryPager('photos', { haptic: false });
+  }, [galleryTab, settleGalleryPager, showMediaTabs]);
+
   const selectGalleryTab = useCallback(
     (next: 'photos' | 'videos') => {
       if (!showMediaTabs || galleryTab === next) return;
+      if (next === 'videos' && videosLocked) {
+        requestUpgrade('video', 'Unlock Video', () => settleGalleryPager('videos'));
+        return;
+      }
       settleGalleryPager(next);
     },
-    [galleryTab, settleGalleryPager, showMediaTabs],
+    [galleryTab, requestUpgrade, settleGalleryPager, showMediaTabs, videosLocked],
   );
 
   const shouldClaimGallerySwipe = useCallback(
     (dx: number, dy: number) => {
-      if (!showMediaTabs) return false;
+      // A locked Videos tab opens with a tap, which explains it, not a swipe.
+      if (!showMediaTabs || videosLocked) return false;
       const absX = Math.abs(dx);
       const absY = Math.abs(dy);
       // Below the slop this is a tap, not a swipe, and claiming it here is
@@ -4112,7 +4206,7 @@ export function EventDetailView({
       if (galleryTabRef.current === 'photos') return dx < 0;
       return dx > 0;
     },
-    [showMediaTabs],
+    [showMediaTabs, videosLocked],
   );
 
   useEffect(() => {
@@ -4302,7 +4396,7 @@ export function EventDetailView({
                         </View>
                         {revealCountdownWords && (
                           <AppText style={S.lockCountdownText}>
-                            Revealed in {revealCountdownWords}
+                            Reveals in {revealCountdownWords}
                           </AppText>
                         )}
                       </View>
@@ -4437,7 +4531,7 @@ export function EventDetailView({
               )}
             </View>
             <View style={{ flexDirection: 'row', gap: 12 }}>
-              {/* A guest's own details: their seat, and leaving. */}
+              {/* A guest's own details: their name, their seat, and leaving. */}
               {!isHost && !previewMode ? (
                 <Pressable
                   style={S.navBtn}
@@ -4529,9 +4623,20 @@ export function EventDetailView({
                 : undefined
             }
           >
-          <View style={S.cardStats}>
+          <View
+            style={[
+              S.cardStats,
+              !isHost &&
+                !showGuestbook &&
+                !showSeating &&
+                visibleChallenges.length === 0 &&
+                !showRecapBanner &&
+                !guestName &&
+                S.cardStatsAlone,
+            ]}
+          >
             <EventStatStrip
-              photoCount={guestsNeverSeePhotos ? metrics.photos : photos.length}
+              photoCount={detail.isSample ? SAMPLE_DISPLAYED_PHOTO_COUNT : guestsNeverSeePhotos ? metrics.photos : photos.length}
               joinedCount={guestsJoined}
               countdown={countdown}
             />
@@ -4594,15 +4699,7 @@ export function EventDetailView({
             </View>
           )}
 
-          {isHost && challenges.length === 0 && !showGuestbook ? (
-            <View style={S.challengesEmptyBannerWrap}>
-              <ChallengesEmptyCard
-                onPress={handleAddChallenge}
-                hasSiblingChip={false}
-                tileSize={selectorTileSize}
-              />
-            </View>
-          ) : (showGuestbook || showSeating || challenges.length > 0 || (isHost && challenges.length === 0)) ? (
+          {(showGuestbook || showSeating || visibleChallenges.length > 0 || showChallengesEmpty) ? (
             // Wraps the strip rather than its content: `contentContainerStyle`
             // is an ordinary style prop, so an animated value handed to it
             // arrives at the transform unresolved and throws at render.
@@ -4616,10 +4713,7 @@ export function EventDetailView({
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={[
-                S.chipsContent,
-                isHost && challenges.length === 0 && { gap: GALLERY_PADDING },
-              ]}
+              contentContainerStyle={S.chipsContent}
               style={S.chipsScroll}
             >
               {showGuestbook && (
@@ -4661,21 +4755,34 @@ export function EventDetailView({
                 </Pressable>
               )}
 
-              {isHost && challenges.length === 0 && (
-                <View style={!challengesUnlocked ? S.chipLocked : undefined}>
-                  <ChallengesEmptyCard
-                    onPress={() => {
-                      if (challengesUnlocked) handleAddChallenge();
-                      else requestUpgrade('challenges', 'Unlock Challenges', handleAddChallenge);
-                    }}
-                    hasSiblingChip={showGuestbook}
-                    tileSize={selectorTileSize}
+              {showChallengesEmpty && (
+                <>
+                  {!challengesEmptyDismissed && EMPTY_STRIP_EXAMPLES.map((emoji, order) => (
+                    <ChallengeGhostTile
+                      key={emoji}
+                      emoji={emoji}
+                      order={order}
+                      size={selectorTileSize}
+                      onPress={openChallengesFromEmpty}
+                      renderTile={(icon) => (
+                        <ChallengeGradientCircle
+                          index={order + 1 + (showSeating ? 1 : 0)}
+                          size={selectorTileSize}
+                        >
+                          {icon}
+                        </ChallengeGradientCircle>
+                      )}
+                    />
+                  ))}
+                  <ChallengeAddTile
+                    size={selectorTileSize}
+                    onPress={openChallengesFromEmpty}
+                    badge={!challengesUnlocked ? <LockedBadge /> : undefined}
                   />
-                  {!challengesUnlocked ? <LockedBadge /> : null}
-                </View>
+                </>
               )}
 
-              {challenges.map((challenge, index) => (
+              {visibleChallenges.map((challenge, index) => (
                   <Pressable
                     key={challenge.id}
                     style={({ pressed }) => [S.chipWrap, { width: selectorTileSize }, pressed && { opacity: 0.75 }]}
@@ -4694,6 +4801,12 @@ export function EventDetailView({
                   </Pressable>
               ))}
             </ScrollView>
+            {showChallengesEmpty && !challengesEmptyDismissed ? (
+              <ChallengesEmptyCaption
+                onPress={openChallengesFromEmpty}
+                onDismiss={dismissChallengesEmpty}
+              />
+            ) : null}
             </Animated.View>
           ) : null}
           </Animated.View>
@@ -4733,6 +4846,11 @@ export function EventDetailView({
                 >
                   {tab === 'photos' ? (
                     <PhotoGridIcon size={20} color={galleryTab === tab ? GALLERY_TAB_ACTIVE : GALLERY_TAB_INACTIVE} />
+                  ) : videosLocked ? (
+                    <View style={S.lockedTab}>
+                      <VideoTabIcon size={20} color={GALLERY_TAB_INACTIVE} />
+                      <LockIcon size={12} color={GALLERY_TAB_INACTIVE} />
+                    </View>
                   ) : (
                     <VideoTabIcon size={20} color={galleryTab === tab ? GALLERY_TAB_ACTIVE : GALLERY_TAB_INACTIVE} />
                   )}
@@ -4802,8 +4920,8 @@ export function EventDetailView({
             </Animated.View>
           ) : (
             renderGalleryGrid(
-              heroPhotosOnly.length > 0 ? heroPhotosOnly : heroVideosOnly,
-              heroPhotosOnly.length > 0 ? 'No photos yet.' : 'No videos yet.',
+              heroPhotosOnly.length > 0 || videosSwitchedOff ? heroPhotosOnly : heroVideosOnly,
+              heroPhotosOnly.length > 0 || videosSwitchedOff ? 'No photos yet.' : 'No videos yet.',
             )
           )}
         </View>
@@ -5329,7 +5447,13 @@ export function EventDetailView({
           // from a photo. A video URI handed to `Image` decodes to nothing and
           // renders black, so fall back through the photo submissions and then
           // to the event cover.
-          const backdropSubmission = [...storySubmissions]
+          // Challenge entries follow the same rules as the gallery. Anyone can
+          // add one; what they can see of them depends on the event's settings.
+          const entriesArePrivate = guestsNeverSeePhotos;
+          const entriesAreLocked = isGalleryLocked && !entriesArePrivate;
+          const visibleEntries = entriesArePrivate ? [] : storySubmissions;
+
+          const backdropSubmission = [...visibleEntries]
             .reverse()
             .find((item) => item.mediaType !== 'video');
           const coverPhoto = backdropSubmission
@@ -5353,8 +5477,34 @@ export function EventDetailView({
                 resolveChallengeBrief(selectedChallenge.icon)?.instr ||
                 'Locate the subject, frame your shot carefully, and tap Submit to complete this challenge.'
               }
-              submissions={storySubmissions}
-              activeSlideIndex={activeSlideIndex}
+              footnote={entriesArePrivate ? 'Only your host will see the entries.' : undefined}
+              submissions={visibleEntries}
+              activeSlideIndex={entriesArePrivate ? 0 : activeSlideIndex}
+              renderSlideCaption={entriesAreLocked ? () => null : undefined}
+              renderSlideMedia={
+                entriesAreLocked
+                  ? (item) => (
+                      <View style={StyleSheet.absoluteFill}>
+                        <Image
+                          // A video's address is not an image, so its slide
+                          // blurs the event cover instead.
+                          source={item.mediaType === 'video' ? getCoverSource() : { uri: item.uri }}
+                          style={StyleSheet.absoluteFill}
+                          resizeMode="cover"
+                          blurRadius={45}
+                        />
+                        <View style={S.lockOverlay}>
+                          <View style={S.lockCircle}>
+                            <LockIcon size={18} color="#FFFFFF" />
+                          </View>
+                          <AppText style={S.lockCountdownText}>
+                            {revealCountdownWords ? `Reveals in ${revealCountdownWords}` : 'Reveals later'}
+                          </AppText>
+                        </View>
+                      </View>
+                    )
+                  : undefined
+              }
               onChangeSlideIndex={(index) => {
                 setChallengeMenuVisible(false);
                 setActiveSlideIndex(index);
@@ -5834,11 +5984,13 @@ export function EventDetailView({
         />
       ) : null}
 
-      <EventRevealModal
-        visible={reveal.visible}
+      <EventWrapUp
+        visible={revealVisible}
         state={reveal.state}
         eventName={celebration.title}
-        photoCount={photos.length}
+        photoCount={detail.isSample ? SAMPLE_DISPLAYED_PHOTO_COUNT : photos.length}
+        joinedCount={guestsJoined}
+        countdown={countdown}
         countdownLabel={reveal.countdownLabel}
         guestsNeverSeePhotos={guestsNeverSeePhotos}
         thumbnails={revealThumbnails}
@@ -6001,6 +6153,11 @@ const S = StyleSheet.create({
     marginTop: spacing.xs,
     paddingHorizontal: layout.gutter,
   },
+  // Nothing between the strip and what follows it, so it brings its own space,
+  // to match the title above it.
+  cardStatsAlone: {
+    marginBottom: 9,
+  },
 
   // ── Challenge chips (Instagram Story Highlights Style) ──
   chipsScroll: {
@@ -6008,13 +6165,12 @@ const S = StyleSheet.create({
     marginBottom: 13,
     overflow: 'visible',
   },
-  challengesEmptyBannerWrap: {
-    paddingHorizontal: GALLERY_PADDING,
-    marginTop: 20,
-    paddingBottom: spacing.xs,
-  },
   chipsContent: {
-    paddingLeft: GALLERY_PADDING,     // Aligns first tile with left edge of gallery below
+    // Centred under the title and stats while they fit. Once they overflow, the
+    // row is simply wider than the screen and scrolls from its left edge.
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingLeft: GALLERY_PADDING,
     paddingRight: GALLERY_PADDING,
     gap: CHIP_STRIP_GAP,
     paddingTop: 0,
@@ -6208,6 +6364,7 @@ const S = StyleSheet.create({
     fontSize: 10,
     letterSpacing: 0.3,
   },
+  lockedTab: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   privateGallery: {
     paddingHorizontal: layout.gutter + spacing.base,
     paddingTop: spacing.sm,

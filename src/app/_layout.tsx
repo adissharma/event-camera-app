@@ -50,6 +50,8 @@ function RootNavigator() {
         Native ignores it: the stack's header is hidden.
       */}
       <Stack.Screen name="index" options={{ title: 'Stills - Events Camera App' }} />
+      {/* The sample album's wrap-up film: faded in, like the intro it follows. */}
+      <Stack.Screen name="sample-reveal" options={{ animation: 'fade', title: 'Sample album — Stills' }} />
       <Stack.Screen
         name="privacy"
         options={{ title: 'Privacy Policy — Stills - Events Camera App' }}

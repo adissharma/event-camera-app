@@ -2,7 +2,7 @@
   "expo": {
     "name": "Stills.",
     "slug": "event-camera-app",
-    "version": "1.0.0",
+    "version": "1.4",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "eventcamera",
@@ -100,6 +100,7 @@
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
+      "./plugins/with-android-project-name",
       "./plugins/with-clip-js-bundle",
       "./plugins/with-clip-live-activity",
       "@bacons/apple-targets",

@@ -103,9 +103,8 @@ export const enGB = {
     revealDuring: 'During the event',
     revealHeading: 'When should photos be revealed to you?',
     guestRevealHeading: 'When should guests see photos?',
-    guestsNeverSeeTitle: 'Thanks for helping capture the day 🤍',
-    guestsNeverSeeBody:
-      'Your host is keeping these photos private, so every shot you take is a little gift just for them.',
+    guestsNeverSeeTitle: 'Thanks for being there 🤍',
+    guestsNeverSeeBody: 'Every shot is a private gift for your host.',
     revealDuringDescription: 'Photos appear as guests take them.',
     revealAtClose: 'When the event closes',
     revealAtCloseDescription: 'Everything appears the moment your event ends.',

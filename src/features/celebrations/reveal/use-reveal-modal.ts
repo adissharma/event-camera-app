@@ -29,6 +29,11 @@ export interface UseRevealModalOptions {
   /** False while the event is still loading — nothing is decided until it lands. */
   ready: boolean;
   /**
+   * Whether a dismissal is remembered across visits. Defaults to true. False
+   * shows the modal every time the screen mounts — used by the example album.
+   */
+  remember?: boolean;
+  /**
    * Refetches the event from the server. Awaited before any transition that
    * would expose photos, so the unlock is never taken on the local clock alone.
    */
@@ -82,6 +87,7 @@ export function useRevealModal(options: UseRevealModalOptions): RevealModalContr
     viewerCanSeePhotos,
     ready,
     refresh,
+    remember = true,
   } = options;
 
   const [ack, setAck] = useState<RevealAcknowledgement | null>(null);
@@ -104,6 +110,10 @@ export function useRevealModal(options: UseRevealModalOptions): RevealModalContr
 
   // ── Acknowledgement ───────────────────────────────────────────────
   useEffect(() => {
+    if (!remember) {
+      setAck({ eventEndedModalSeenAt: null, photosRevealedModalSeenAt: null });
+      return;
+    }
     if (!viewerId) return;
     let cancelled = false;
 
@@ -114,7 +124,7 @@ export function useRevealModal(options: UseRevealModalOptions): RevealModalContr
     return () => {
       cancelled = true;
     };
-  }, [viewerId, celebrationId]);
+  }, [viewerId, celebrationId, remember]);
 
   // ── Re-check triggers ─────────────────────────────────────────────
 
@@ -232,10 +242,10 @@ export function useRevealModal(options: UseRevealModalOptions): RevealModalContr
 
   const record = useCallback(
     (which: RevealMilestone) => {
-      if (!viewerId) return;
+      if (!viewerId || !remember) return;
       void markAcknowledged(viewerId, celebrationId, which).then(setAck);
     },
-    [viewerId, celebrationId],
+    [viewerId, celebrationId, remember],
   );
 
   const dismiss = useCallback(() => {
