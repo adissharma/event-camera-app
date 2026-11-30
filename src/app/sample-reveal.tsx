@@ -1,4 +1,5 @@
-import { useRouter } from 'expo-router';
+import { Platform } from 'react-native';
+import { Redirect, useRouter } from 'expo-router';
 
 import { ShimmerButton } from '@/components/ui/shimmer-button';
 import { SAMPLE_CELEBRATION_ID } from '@/features/celebrations/sample-event';
@@ -19,6 +20,8 @@ const CONTROLS_AT = 8.95;
 
 export default function SampleRevealScreen() {
   const router = useRouter();
+  // The wrap-up film is an app moment; on the web the album opens directly.
+  if (Platform.OS === 'web') return <Redirect href={`/celebration/${SAMPLE_CELEBRATION_ID}`} />;
   return (
     <FilmScreen source={WRAP_FILM} loopStart={LOOP_START} controlsAt={CONTROLS_AT}>
       <FilmControls>

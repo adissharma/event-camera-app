@@ -2754,9 +2754,10 @@ export function EventDetailView({
         queryKey: celebrationDetailKeys.detail(celebration.id),
       }),
   });
-  // The example album's summary is the wrap-up film it opens on (see
-  // app/sample-reveal.tsx), so the modal never covers its gallery.
-  const revealVisible = reveal.visible && !detail.isSample;
+  // The wrap-up film is the host's moment, and an app one: guests and the web
+  // never see it. The example album's summary is the film it opens on (see
+  // app/sample-reveal.tsx), so the modal never covers its gallery either.
+  const revealVisible = reveal.visible && !detail.isSample && isHost && Platform.OS !== 'web';
 
   // One small lift and settle on the way in, which shows the glass warping the
   // cover behind it. Once per visit: coming back from the camera does not repeat it.
