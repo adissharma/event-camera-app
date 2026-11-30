@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 
-import { ShimmerButton } from '@/components/ui/shimmer-button';
+import { ImageIcon } from '@/components/ui/icons';
+import { SHIMMER_INK, ShimmerButton } from '@/components/ui/shimmer-button';
 import { SAMPLE_CELEBRATION_ID } from '@/features/celebrations/sample-event';
 import { FilmControls } from '@/features/onboarding/camera-intro';
 import { FilmScreen } from '@/features/onboarding/film-screen';
@@ -24,6 +25,7 @@ export default function SampleRevealScreen() {
       <FilmControls>
         <ShimmerButton
           label="Open the album"
+          icon={<ImageIcon size={20} color={SHIMMER_INK} />}
           onPress={() => router.replace(`/celebration/${SAMPLE_CELEBRATION_ID}`)}
         />
       </FilmControls>

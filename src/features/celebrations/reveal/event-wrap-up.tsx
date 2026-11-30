@@ -19,7 +19,8 @@ import * as Haptics from 'expo-haptics';
 import Svg, { Path } from 'react-native-svg';
 
 import { AppText } from '@/components/ui/text';
-import { ShimmerButton } from '@/components/ui/shimmer-button';
+import { ChevronLeftIcon, ImageIcon } from '@/components/ui/icons';
+import { SHIMMER_INK, ShimmerButton } from '@/components/ui/shimmer-button';
 import { colours, fontFamilies, layout, spacing, useMotion } from '@/design';
 import { copy } from '@/i18n';
 import { EventStatStrip } from '@/features/celebrations/event-stat-strip';
@@ -358,6 +359,14 @@ function WrapUpScreen({
       >
         <ShimmerButton
           label={revealed ? 'Open the album' : 'Back to event'}
+          // Not the button's default plus, which is for creating an event.
+          icon={
+            revealed ? (
+              <ImageIcon size={20} color={SHIMMER_INK} />
+            ) : (
+              <ChevronLeftIcon size={20} color={SHIMMER_INK} />
+            )
+          }
           onPress={revealed ? onViewPhotos : onDismiss}
         />
       </Animated.View>
