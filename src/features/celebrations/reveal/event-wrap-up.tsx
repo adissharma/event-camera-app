@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
@@ -14,7 +14,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Circle, Defs, Ellipse, Path, RadialGradient, Stop } from 'react-native-svg';
 
 import { AppText } from '@/components/ui/text';
 import { ChevronLeftIcon, ImageIcon } from '@/components/ui/icons';
@@ -25,14 +25,16 @@ import { EventStatStrip } from '@/features/celebrations/event-stat-strip';
 import type { EventCountdown } from '@/features/celebrations/event-countdown';
 
 /**
- * The end of an event: the album, laid out like a scrapbook page.
+ * The end of an event: the album, laid out like a scrapbook page under
+ * candlelight.
  *
- * The event's photographs drop onto the page one after another as prints,
- * each at its own slight angle, and strips of washi tape are drawn across a
- * few of them to hold them down. Then "That's a wrap!", the event's title and
- * the stat strip the event page carries, and the way into the album. Once
- * down, the prints drift a few pixels, out of step, like paper in a breeze.
- * The same scrapbook as dearengaged.com, kept quiet on purpose.
+ * The page warms up first, a low amber glow and the soft out-of-focus lights
+ * of a party winding down. Then the event's photographs are tossed onto it
+ * as prints, one after another, each landing with a little bounce at its own
+ * angle, and strips of washi tape are laid across a few. The biggest lands
+ * last, with a warm glow behind it. "That's a wrap!", the event's title and
+ * its numbers, counting up, follow, and the prints drift a few pixels like
+ * paper in a breeze. The scrapbook is dearengaged.com's.
  *
  * Before the reveal the prints land blurred, and the closing line says when
  * they will be ready. When the reveal lands while this is open, they sharpen
@@ -52,29 +54,50 @@ const BASE_W = 1080;
 const MAX_PRINTS = 9;
 
 /**
- * Where each print lands (share of the screen; width at 1080; degrees), back
- * to front, and the tape that holds it, if any: where along its top edge
- * (share of the print's width), how wide (share of the print's width) and at
- * what angle.
+ * Where each print lands (share of the screen; width at 1080; degrees), and
+ * the tape that holds it, if any: where along its top edge (share of the
+ * print's width), how wide (share of the print's width) and at what angle.
+ * `toss` is the extra turn it lands out of.
  */
 const PAGE = [
-  { x: 0.24, y: 0.15, w: 300, r: -8, tape: { kind: 'sage', at: 0.5, w: 0.5, r: -6 } },
-  { x: 0.76, y: 0.13, w: 290, r: 7, tape: { kind: 'pink', at: 0.55, w: 0.48, r: 5 } },
-  { x: 0.1, y: 0.33, w: 250, r: 5 },
-  { x: 0.9, y: 0.32, w: 250, r: -6 },
-  { x: 0.33, y: 0.36, w: 260, r: 4, tape: { kind: 'cream', at: 0.3, w: 0.5, r: -12 } },
-  { x: 0.68, y: 0.37, w: 260, r: -4 },
-  { x: 0.5, y: 0.235, w: 360, r: -2, tape: { kind: 'pink', at: 0.5, w: 0.42, r: -3 } },
-  { x: 0.08, y: 0.12, w: 220, r: -12 },
-  { x: 0.93, y: 0.16, w: 210, r: 11 },
+  { x: 0.24, y: 0.15, w: 300, r: -8, toss: -22, tape: { kind: 'sage', at: 0.5, w: 0.5, r: -6 } },
+  { x: 0.76, y: 0.13, w: 290, r: 7, toss: 20, tape: { kind: 'pink', at: 0.55, w: 0.48, r: 5 } },
+  { x: 0.1, y: 0.33, w: 250, r: 5, toss: -16 },
+  { x: 0.9, y: 0.32, w: 250, r: -6, toss: 18 },
+  { x: 0.33, y: 0.36, w: 260, r: 4, toss: -12, tape: { kind: 'cream', at: 0.3, w: 0.5, r: -12 } },
+  { x: 0.68, y: 0.37, w: 260, r: -4, toss: 14 },
+  { x: 0.5, y: 0.235, w: 360, r: -2, toss: 10, tape: { kind: 'pink', at: 0.5, w: 0.42, r: -3 } },
+  { x: 0.08, y: 0.12, w: 220, r: -12, toss: -24 },
+  { x: 0.93, y: 0.16, w: 210, r: 11, toss: 24 },
 ] as const;
-/** The order the prints land in: the big one last, on top. */
+/** The order the prints land in, which is also back to front: the big one last, on top. */
 const LAND_ORDER = [7, 8, 0, 1, 2, 3, 4, 5, 6];
+/** The big centre print, which gets the glow. */
+const HERO = 6;
 
-/** How long a print takes to settle, and the gap between one and the next. */
-const DROP_MS = 650;
-const STAGGER_MS = 110;
-const TAPE_MS = 380;
+/** The gap between one print and the next, and when the page has warmed enough to start. */
+const STAGGER_MS = 140;
+const FIRST_MS = 350;
+const TAPE_DELAY_MS = 420;
+const TAPE_MS = 320;
+const COUNT_MS = 1100;
+
+/** The party's lights, out of focus: where (share of the screen), how big (at 1080) and how bright. */
+const BOKEH = [
+  { x: 0.12, y: 0.05, r: 70, a: 0.5 },
+  { x: 0.34, y: 0.02, r: 46, a: 0.4 },
+  { x: 0.58, y: 0.06, r: 90, a: 0.35 },
+  { x: 0.86, y: 0.04, r: 54, a: 0.5 },
+  { x: 0.95, y: 0.24, r: 40, a: 0.35 },
+  { x: 0.04, y: 0.24, r: 58, a: 0.4 },
+  { x: 0.22, y: 0.47, r: 36, a: 0.3 },
+  { x: 0.8, y: 0.47, r: 48, a: 0.3 },
+  { x: 0.1, y: 0.62, r: 64, a: 0.22 },
+  { x: 0.9, y: 0.66, r: 72, a: 0.22 },
+  { x: 0.5, y: 0.71, r: 40, a: 0.16 },
+  { x: 0.3, y: 0.9, r: 80, a: 0.18 },
+  { x: 0.72, y: 0.93, r: 60, a: 0.18 },
+] as const;
 
 export interface EventWrapUpProps {
   visible: boolean;
@@ -137,25 +160,49 @@ export function ScrapbookPage({
   // Drawn in the order they land, so each print, and its tape, lies on the last.
   const slots = useMemo(() => LAND_ORDER.slice(-prints.length), [prints.length]);
 
-  const landed = useRef(slots.map(() => new Animated.Value(reduceMotion ? 1 : 0))).current;
-  const taped = useRef(slots.map(() => new Animated.Value(reduceMotion ? 1 : 0))).current;
-  const text = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
+  const still = reduceMotion ? 1 : 0;
+  const warm = useRef(new Animated.Value(still)).current;
+  const landed = useRef(slots.map(() => new Animated.Value(still))).current;
+  const taped = useRef(slots.map(() => new Animated.Value(still))).current;
+  const bloom = useRef(new Animated.Value(still)).current;
+  const text = useRef(new Animated.Value(still)).current;
   const breeze = useRef(new Animated.Value(0)).current;
+  const twinkleA = useRef(new Animated.Value(0)).current;
+  const twinkleB = useRef(new Animated.Value(0)).current;
   const sharp = useRef(new Animated.Value(revealed ? 1 : 0)).current;
+  const [counted, setCounted] = useState(reduceMotion ? 1 : 0);
+
+  const lastLandsAt = FIRST_MS + (slots.length - 1) * STAGGER_MS;
 
   useEffect(() => {
     if (reduceMotion) return;
-    const order = slots.map((_, index) => index);
-    const drops = Animated.stagger(
-      STAGGER_MS,
-      order.map((index) =>
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const tick = (style: Haptics.ImpactFeedbackStyle, at: number) => {
+      if (Platform.OS !== 'web') timers.push(setTimeout(() => void Haptics.impactAsync(style), at));
+    };
+
+    const warmUp = Animated.timing(warm, {
+      toValue: 1,
+      duration: 1400,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    });
+    // Tossed on, one after another: a spring that overshoots a little, so each lands with a bounce.
+    const tosses = slots.map((slot, index) => {
+      const at = FIRST_MS + index * STAGGER_MS;
+      tick(slot === HERO ? Haptics.ImpactFeedbackStyle.Medium : Haptics.ImpactFeedbackStyle.Light, at + 260);
+      return Animated.parallel([
         Animated.sequence([
-          Animated.timing(landed[index], {
+          Animated.delay(at),
+          Animated.spring(landed[index], {
             toValue: 1,
-            duration: DROP_MS,
-            easing: Easing.bezier(0.2, 0.8, 0.2, 1),
+            friction: 6.5,
+            tension: 55,
             useNativeDriver: true,
           }),
+        ]),
+        Animated.sequence([
+          Animated.delay(at + TAPE_DELAY_MS),
           Animated.timing(taped[index], {
             toValue: 1,
             duration: TAPE_MS,
@@ -163,36 +210,46 @@ export function ScrapbookPage({
             useNativeDriver: true,
           }),
         ]),
-      ),
-    );
-    const words = Animated.timing(text, {
-      toValue: 1,
-      duration: 600,
-      delay: 150 + order.length * STAGGER_MS + DROP_MS * 0.6,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
+      ]);
     });
-    const all = Animated.parallel([drops, words]);
+    // The last, biggest print lands into a warm glow.
+    const glow = Animated.sequence([
+      Animated.delay(lastLandsAt + 180),
+      Animated.timing(bloom, { toValue: 1, duration: 900, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+    ]);
+    const words = Animated.sequence([
+      Animated.delay(lastLandsAt + 450),
+      Animated.timing(text, { toValue: 1, duration: 650, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+    ]);
+    const all = Animated.parallel([warmUp, ...tosses, glow, words]);
     all.start();
-    const settled =
-      revealed && Platform.OS !== 'web'
-        ? setTimeout(
-            () => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light),
-            order.length * STAGGER_MS + DROP_MS,
-          )
-        : undefined;
-    // Then the slow breeze: a few pixels, back and forth, for as long as it is open.
-    const drift = Animated.loop(
-      Animated.sequence([
-        Animated.timing(breeze, { toValue: 1, duration: 5500, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-        Animated.timing(breeze, { toValue: 0, duration: 5500, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-      ]),
-    );
-    drift.start();
+
+    // The numbers count up as they arrive.
+    let frame = 0;
+    const countFrom = Date.now() + lastLandsAt + 550;
+    const step = () => {
+      const u = Math.min(1, Math.max(0, (Date.now() - countFrom) / COUNT_MS));
+      setCounted(1 - (1 - u) ** 3);
+      if (u < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+
+    // Then, for as long as it is open: the prints drift, the lights twinkle out of step.
+    const loop = (value: Animated.Value, ms: number) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(value, { toValue: 1, duration: ms, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+          Animated.timing(value, { toValue: 0, duration: ms, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        ]),
+      );
+    const loops = [loop(breeze, 5500), loop(twinkleA, 2600), loop(twinkleB, 3700)];
+    loops.forEach((l) => l.start());
+
     return () => {
       all.stop();
-      drift.stop();
-      clearTimeout(settled);
+      loops.forEach((l) => l.stop());
+      timers.forEach(clearTimeout);
+      cancelAnimationFrame(frame);
     };
     // Laid out once per appearance.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -215,12 +272,71 @@ export function ScrapbookPage({
 
   const textStyle = {
     opacity: text,
-    transform: [{ translateY: text.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }],
+    transform: [{ translateY: text.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) }],
   };
+  const hero = PAGE[HERO];
+  const heroShown = slots.includes(HERO);
 
   return (
     <View style={S.root}>
-      <LinearGradient colors={['#1d0d40', '#0f0722', '#07030f']} locations={[0, 0.5, 1]} style={S.fill} />
+      {/* Dusk: plum into black, warmed by a low amber light as the page opens. */}
+      <LinearGradient colors={['#2a0f2c', '#14081a', '#08040a']} locations={[0, 0.55, 1]} style={S.fill} />
+      <Animated.View style={[S.fill, { opacity: warm }]} pointerEvents="none">
+        <Svg width={W} height={H}>
+          <Defs>
+            <RadialGradient id="dusk" cx="50%" cy="26%" rx="75%" ry="40%">
+              <Stop offset="0" stopColor="#ff9a5a" stopOpacity="0.32" />
+              <Stop offset="0.55" stopColor="#c2456e" stopOpacity="0.12" />
+              <Stop offset="1" stopColor="#c2456e" stopOpacity="0" />
+            </RadialGradient>
+          </Defs>
+          <Ellipse cx={W / 2} cy={H * 0.26} rx={W * 0.75} ry={H * 0.4} fill="url(#dusk)" />
+        </Svg>
+      </Animated.View>
+
+      {/* The party's lights, out of focus. */}
+      <Animated.View style={[S.fill, { opacity: warm }]} pointerEvents="none">
+        {BOKEH.map((light, index) => (
+          <Light
+            key={index}
+            light={light}
+            twinkle={index % 2 ? twinkleA : twinkleB}
+            breeze={breeze}
+            W={W}
+            H={H}
+            k={k}
+          />
+        ))}
+      </Animated.View>
+
+      {/* The warm glow the last print lands into. */}
+      {heroShown ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            S.bloom,
+            {
+              left: hero.x * W - hero.w * k * 1.3,
+              top: hero.y * H - hero.w * k * 1.3,
+              width: hero.w * k * 2.6,
+              height: hero.w * k * 2.6,
+              opacity: bloom.interpolate({ inputRange: [0, 0.35, 1], outputRange: [0, revealed ? 1 : 0.5, revealed ? 0.7 : 0.35] }),
+              transform: [{ scale: bloom.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }) }],
+            },
+          ]}
+        >
+          <Svg width="100%" height="100%" viewBox="0 0 100 100">
+            <Defs>
+              <RadialGradient id="bloom" cx="50%" cy="50%" r="50%">
+                <Stop offset="0" stopColor="#ffc38a" stopOpacity="0.55" />
+                <Stop offset="0.5" stopColor="#ff8a7a" stopOpacity="0.18" />
+                <Stop offset="1" stopColor="#ff8a7a" stopOpacity="0" />
+              </RadialGradient>
+            </Defs>
+            <Circle cx="50" cy="50" r="50" fill="url(#bloom)" />
+          </Svg>
+        </Animated.View>
+      ) : null}
 
       <View style={S.fill} pointerEvents="none">
         {slots.map((slot, index) => (
@@ -247,7 +363,7 @@ export function ScrapbookPage({
         pointerEvents="none"
         accessibilityLiveRegion="polite"
       >
-        <AppText variant="eyebrow" tone="secondary" align="center">
+        <AppText variant="eyebrow" align="center" style={S.eyebrow}>
           That’s a wrap!
         </AppText>
         <AppText style={S.title} align="center" numberOfLines={3}>
@@ -258,7 +374,11 @@ export function ScrapbookPage({
             {copy.create.guestsNeverSeeTitle}
           </AppText>
         ) : (
-          <EventStatStrip photoCount={photoCount} joinedCount={joinedCount} countdown={countdown} />
+          <EventStatStrip
+            photoCount={Math.round(photoCount * counted)}
+            joinedCount={Math.round(joinedCount * counted)}
+            countdown={countdown}
+          />
         )}
         {message ? (
           <AppText variant="body" tone="secondary" align="center" style={S.message}>
@@ -298,7 +418,53 @@ export function ScrapbookPage({
 }
 
 /* ────────────────────────────────────────────────────────────────
-   A print, dropping onto the page and taped down
+   One out-of-focus light
+   ──────────────────────────────────────────────────────────────── */
+
+function Light({
+  light,
+  twinkle,
+  breeze,
+  W,
+  H,
+  k,
+}: {
+  light: (typeof BOKEH)[number];
+  twinkle: Animated.Value;
+  breeze: Animated.Value;
+  W: number;
+  H: number;
+  k: number;
+}) {
+  const r = light.r * k;
+  return (
+    <Animated.View
+      style={{
+        position: 'absolute',
+        left: light.x * W - r,
+        top: light.y * H - r,
+        width: r * 2,
+        height: r * 2,
+        opacity: twinkle.interpolate({ inputRange: [0, 1], outputRange: [light.a, light.a * 0.45] }),
+        transform: [{ translateY: breeze.interpolate({ inputRange: [0, 1], outputRange: [0, -6] }) }],
+      }}
+    >
+      <Svg width="100%" height="100%" viewBox="0 0 100 100">
+        <Defs>
+          <RadialGradient id="light" cx="50%" cy="50%" r="50%">
+            <Stop offset="0" stopColor="#ffd9a8" stopOpacity="0.9" />
+            <Stop offset="0.6" stopColor="#ffb27a" stopOpacity="0.35" />
+            <Stop offset="1" stopColor="#ff9a7a" stopOpacity="0" />
+          </RadialGradient>
+        </Defs>
+        <Circle cx="50" cy="50" r="50" fill="url(#light)" />
+      </Svg>
+    </Animated.View>
+  );
+}
+
+/* ────────────────────────────────────────────────────────────────
+   A print, tossed onto the page and taped down
    ──────────────────────────────────────────────────────────────── */
 
 function Print({
@@ -330,33 +496,42 @@ function Print({
   const w = slot.w * k;
   const h = (w * 4) / 3;
   const pad = w * 0.05;
-  const left = slot.x * W - w / 2 - pad;
-  const top = slot.y * H - h / 2 - pad;
+  const cx = slot.x * W;
+  const cy = slot.y * H;
   const drift = 3 + Math.abs(sway) * 2;
+  // Tossed up from below the page, from a little nearer the middle than it lands.
+  const fromX = (W / 2 - cx) * 0.35;
+  const fromY = H - cy + h * 0.2;
 
   const style = {
-    opacity: landed.interpolate({ inputRange: [0, 0.6, 1], outputRange: [0, 1, 1] }),
+    opacity: landed.interpolate({ inputRange: [0, 0.12], outputRange: [0, 1], extrapolate: 'clamp' }),
     transform: [
-      // Settling from a touch above and a touch larger, as on dearengaged.com.
+      {
+        translateX: Animated.add(
+          landed.interpolate({ inputRange: [0, 1], outputRange: [fromX, 0] }),
+          breeze.interpolate({ inputRange: [0, 1], outputRange: [0, sway * 2] }),
+        ),
+      },
       {
         translateY: Animated.add(
-          landed.interpolate({ inputRange: [0, 1], outputRange: [-28 * k, 0] }),
+          landed.interpolate({ inputRange: [0, 1], outputRange: [fromY, 0] }),
           breeze.interpolate({ inputRange: [0, 1], outputRange: [0, (sway || 1) * -drift] }),
         ),
       },
-      { translateX: breeze.interpolate({ inputRange: [0, 1], outputRange: [0, sway * 2] }) },
-      { scale: landed.interpolate({ inputRange: [0, 1], outputRange: [1.04, 1] }) },
+      { scale: landed.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] }) },
       {
-        rotate: breeze.interpolate({
-          inputRange: [0, 1],
-          outputRange: [`${slot.r}deg`, `${slot.r + sway * 0.6}deg`],
-        }),
+        rotate: Animated.add(
+          landed.interpolate({ inputRange: [0, 1], outputRange: [slot.toss, 0] }),
+          breeze.interpolate({ inputRange: [0, 1], outputRange: [slot.r, slot.r + sway * 0.6] }),
+        ).interpolate({ inputRange: [-360, 360], outputRange: ['-360deg', '360deg'] }),
       },
     ],
   };
 
   return (
-    <Animated.View style={[S.print, { left, top, width: w + pad * 2, height: h + pad * 2, padding: pad }, style]}>
+    <Animated.View
+      style={[S.print, { left: cx - w / 2 - pad, top: cy - h / 2 - pad, width: w + pad * 2, height: h + pad * 2, padding: pad }, style]}
+    >
       <Image source={source} style={{ width: w, height: h }} resizeMode="cover" blurRadius={blurred ? 16 : 0} />
       {/* Not out yet: a soft wash over the blur, lifted when the photos are. */}
       <Animated.View
@@ -367,7 +542,7 @@ function Print({
   );
 }
 
-/** A strip of washi tape across the print's top edge, drawn on left to right. */
+/** A strip of washi tape across the print's top edge, laid left to right. */
 function Tape({
   tape,
   printW,
@@ -402,18 +577,19 @@ function Tape({
 }
 
 const S = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#07030f' },
+  root: { flex: 1, backgroundColor: '#08040a' },
   fill: { ...StyleSheet.absoluteFill, width: '100%', height: '100%' },
+  bloom: { position: 'absolute' },
   print: {
     position: 'absolute',
-    backgroundColor: '#f6f1e7',
+    backgroundColor: '#f7f0e4',
     shadowColor: '#000000',
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 8,
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 10,
   },
-  veil: { position: 'absolute', backgroundColor: 'rgba(246,241,231,0.35)' },
+  veil: { position: 'absolute', backgroundColor: 'rgba(247,240,228,0.35)' },
   tape: { position: 'absolute', overflow: 'hidden' },
   tapeMask: { ...StyleSheet.absoluteFill, overflow: 'hidden' },
   summary: {
@@ -424,6 +600,8 @@ const S = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
   },
+  // The eyebrow takes the candlelight; the rest stays the event page's own.
+  eyebrow: { color: '#f3c9a4' },
   title: {
     color: colours.textPrimary,
     fontFamily: fontFamilies.display,
