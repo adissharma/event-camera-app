@@ -28,10 +28,11 @@ import type { EventCountdown } from '@/features/celebrations/event-countdown';
  * The end of an event: the album, laid out like a scrapbook page under the
  * lights of a party winding down.
  *
- * It builds. The page starts dark, with only a few strings of little LED
- * lights glowing. The first print drifts up onto the page on its own,
- * slowly; the next come a little quicker, then quicker again, and with each
- * one the room warms and the lights come up. After a beat the biggest lands
+ * It builds. The page starts dark, with only a string of little LED lights
+ * glowing. The first print fades in where it lies, out of focus, and racks
+ * slowly into focus, with a soft flash of light as it snaps sharp; the next
+ * come a little quicker, then quicker again, and with each one the room
+ * warms and the lights come up. After a beat the biggest lands
  * last, on top, into a warm glow. Then "That's a wrap!", the event's title
  * and its numbers, counting up. Once down, the prints drift a few pixels,
  * like paper in a breeze, and the lights go on glowing in and out.
@@ -46,19 +47,18 @@ const BASE_W = 1080;
 const MAX_PRINTS = 9;
 
 /**
- * Where each print lands (share of the screen; width at 1080; degrees), and
- * `toss`, the extra turn it lands out of.
+ * Where each print lies (share of the screen; width at 1080; degrees).
  */
 const PAGE = [
-  { x: 0.24, y: 0.15, w: 300, r: -8, toss: -16 },
-  { x: 0.76, y: 0.13, w: 290, r: 7, toss: 14 },
-  { x: 0.1, y: 0.33, w: 250, r: 5, toss: -12 },
-  { x: 0.9, y: 0.32, w: 250, r: -6, toss: 12 },
-  { x: 0.33, y: 0.36, w: 260, r: 4, toss: -10 },
-  { x: 0.68, y: 0.37, w: 260, r: -4, toss: 10 },
-  { x: 0.5, y: 0.235, w: 360, r: -2, toss: 8 },
-  { x: 0.08, y: 0.12, w: 220, r: -12, toss: -18 },
-  { x: 0.93, y: 0.16, w: 210, r: 11, toss: 18 },
+  { x: 0.24, y: 0.15, w: 300, r: -8 },
+  { x: 0.76, y: 0.13, w: 290, r: 7 },
+  { x: 0.1, y: 0.33, w: 250, r: 5 },
+  { x: 0.9, y: 0.32, w: 250, r: -6 },
+  { x: 0.33, y: 0.36, w: 260, r: 4 },
+  { x: 0.68, y: 0.37, w: 260, r: -4 },
+  { x: 0.5, y: 0.235, w: 360, r: -2 },
+  { x: 0.08, y: 0.12, w: 220, r: -12 },
+  { x: 0.93, y: 0.16, w: 210, r: 11 },
 ] as const;
 /** The order the prints land in, which is also back to front: the big one last, on top. */
 const LAND_ORDER = [7, 8, 0, 1, 2, 3, 4, 5, 6];
@@ -66,16 +66,20 @@ const LAND_ORDER = [7, 8, 0, 1, 2, 3, 4, 5, 6];
 const HERO = 6;
 
 /**
- * The build: the gap before each print lands, slow at first and quicker each
- * time, then a held beat before the last. Rolls shorter than nine take the
- * tail of it, so they still accelerate into the finish.
+ * The build: the gap between one print snapping sharp and the next, long at
+ * first and shorter each time, then a held beat before the last. Rolls
+ * shorter than nine take the tail of it, so they still accelerate into the
+ * finish.
  */
-const GAPS_MS = [700, 520, 400, 320, 260, 220, 190, 170];
-const HERO_BEAT_MS = 380;
-const FIRST_MS = 650;
-/** How long one print takes to glide up and settle: the early ones slower. */
-const GLIDE_SLOW_MS = 1150;
-const GLIDE_FAST_MS = 780;
+const GAPS_MS = [520, 400, 320, 260, 210, 180, 160, 140];
+const HERO_BEAT_MS = 260;
+const FIRST_MS = 900;
+/** How long one print takes to come into focus: the early ones slower, the last slowest. */
+const FOCUS_SLOW_MS = 1250;
+const FOCUS_FAST_MS = 850;
+const FOCUS_HERO_MS = 1400;
+/** How far through its focus a print is when it snaps sharp. */
+const SHARP_AT = 0.75;
 const COUNT_MS = 1100;
 
 /**
@@ -171,7 +175,7 @@ export function ScrapbookPage({
   // Drawn in the order they land, so each print lies on the last.
   const slots = useMemo(() => LAND_ORDER.slice(-prints.length), [prints.length]);
 
-  // When each print lands: the gaps tighten as the roll goes, with a beat before the last.
+  // When each print snaps sharp: the gaps tighten as the roll goes, with a beat before the last.
   const landsAt = useMemo(() => {
     const gaps = GAPS_MS.slice(-(slots.length - 1));
     let at = FIRST_MS;
@@ -199,7 +203,7 @@ export function ScrapbookPage({
       if (Platform.OS !== 'web') timers.push(setTimeout(() => void Haptics.impactAsync(style), at));
     };
 
-    // The room starts barely lit and comes up a step as each print lands.
+    // The room starts barely lit and comes up a step as each print comes sharp.
     const room = Animated.sequence([
       Animated.timing(warm, { toValue: 0.25, duration: FIRST_MS, easing: Easing.out(Easing.quad), useNativeDriver: true }),
       ...landsAt.map((at, index) =>
@@ -212,19 +216,20 @@ export function ScrapbookPage({
       ),
     ]);
 
-    // Each print glides up and settles, the early ones slowly, the later ones quicker.
+    // Each print fades in where it lies, out of focus, and racks into focus,
+    // the early ones slowly, the later ones quicker, the last slowest of all.
     const glides = slots.map((slot, index) => {
       const share = slots.length > 1 ? index / (slots.length - 1) : 1;
-      const duration = slot === HERO ? GLIDE_SLOW_MS : GLIDE_SLOW_MS + (GLIDE_FAST_MS - GLIDE_SLOW_MS) * share;
-      const start = Math.max(0, landsAt[index] - duration * 0.55);
+      const duration =
+        slot === HERO ? FOCUS_HERO_MS : FOCUS_SLOW_MS + (FOCUS_FAST_MS - FOCUS_SLOW_MS) * share;
+      const start = Math.max(0, landsAt[index] - duration * SHARP_AT);
       tap(slot === HERO ? Haptics.ImpactFeedbackStyle.Medium : Haptics.ImpactFeedbackStyle.Light, landsAt[index]);
       return Animated.sequence([
         Animated.delay(start),
         Animated.timing(landed[index], {
           toValue: 1,
           duration,
-          // Quick off the mark and a long, soft settle: a glide, not a pop.
-          easing: Easing.bezier(0.16, 1, 0.3, 1),
+          easing: Easing.inOut(Easing.cubic),
           useNativeDriver: true,
         }),
       ]);
@@ -516,7 +521,7 @@ function Light({
 }
 
 /* ────────────────────────────────────────────────────────────────
-   A print, gliding up onto the page
+   A print, coming into focus where it lies
    ──────────────────────────────────────────────────────────────── */
 
 function Print({
@@ -549,32 +554,26 @@ function Print({
   const cx = slot.x * W;
   const cy = slot.y * H;
   const drift = 3 + Math.abs(sway) * 2;
-  // Up from below its place, from a little nearer the middle than it lands.
-  const fromX = (W / 2 - cx) * 0.25;
-  const fromY = H * 0.32;
+  const picture = { left: pad, top: pad, width: w, height: h };
 
   const style = {
-    // Fades up over the first part of the glide, so it arrives rather than appears.
-    opacity: landed.interpolate({ inputRange: [0, 0.45], outputRange: [0, 1], extrapolate: 'clamp' }),
+    // In quickly, still soft, so the eye is on the focus, not the arrival.
+    opacity: landed.interpolate({ inputRange: [0, 0.22], outputRange: [0, 1], extrapolate: 'clamp' }),
     transform: [
-      {
-        translateX: Animated.add(
-          landed.interpolate({ inputRange: [0, 1], outputRange: [fromX, 0] }),
-          breeze.interpolate({ inputRange: [0, 1], outputRange: [0, sway * 2] }),
-        ),
-      },
+      { translateX: breeze.interpolate({ inputRange: [0, 1], outputRange: [0, sway * 2] }) },
       {
         translateY: Animated.add(
-          landed.interpolate({ inputRange: [0, 1], outputRange: [fromY, 0] }),
+          landed.interpolate({ inputRange: [0, 1], outputRange: [10 * k, 0] }),
           breeze.interpolate({ inputRange: [0, 1], outputRange: [0, (sway || 1) * -drift] }),
         ),
       },
-      { scale: landed.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1] }) },
+      // A touch large while soft, settling to size as it sharpens.
+      { scale: landed.interpolate({ inputRange: [0, 1], outputRange: [1.07, 1] }) },
       {
-        rotate: Animated.add(
-          landed.interpolate({ inputRange: [0, 1], outputRange: [slot.toss, 0] }),
-          breeze.interpolate({ inputRange: [0, 1], outputRange: [slot.r, slot.r + sway * 0.6] }),
-        ).interpolate({ inputRange: [-360, 360], outputRange: ['-360deg', '360deg'] }),
+        rotate: breeze.interpolate({
+          inputRange: [0, 1],
+          outputRange: [`${slot.r}deg`, `${slot.r + sway * 0.6}deg`],
+        }),
       },
     ],
   };
@@ -587,11 +586,45 @@ function Print({
         style,
       ]}
     >
-      <Image source={source} style={{ width: w, height: h }} resizeMode="cover" blurRadius={blurred ? 16 : 0} />
-      {/* Not out yet: a soft wash over the blur, lifted when the photos are. */}
-      <Animated.View
-        style={[S.veil, { left: pad, top: pad, width: w, height: h, opacity: Animated.subtract(1, sharp) }]}
-      />
+      <Image source={source} style={{ width: w, height: h }} resizeMode="cover" blurRadius={blurred ? 10 : 0} />
+      {blurred ? (
+        // Not out yet: it stays soft under a light wash, lifted when the photos are.
+        <Animated.View style={[S.veil, picture, { opacity: Animated.subtract(1, sharp) }]} />
+      ) : (
+        <>
+          {/* The rack focus: a light blur under a heavy one, each giving way in turn. */}
+          <Animated.Image
+            source={source}
+            resizeMode="cover"
+            blurRadius={3}
+            style={[S.layer, picture, { opacity: landed.interpolate({ inputRange: [0, 0.55, SHARP_AT], outputRange: [1, 1, 0], extrapolate: 'clamp' }) }]}
+          />
+          <Animated.Image
+            source={source}
+            resizeMode="cover"
+            blurRadius={10}
+            style={[S.layer, picture, { opacity: landed.interpolate({ inputRange: [0, 0.3, 0.58], outputRange: [1, 1, 0], extrapolate: 'clamp' }) }]}
+          />
+          {/* Dim while out of focus, coming up to full as it sharpens... */}
+          <Animated.View
+            style={[S.dim, picture, { opacity: landed.interpolate({ inputRange: [0, SHARP_AT], outputRange: [0.45, 0], extrapolate: 'clamp' }) }]}
+          />
+          {/* ...with a soft flash of light the moment it snaps sharp. */}
+          <Animated.View
+            style={[
+              S.flash,
+              picture,
+              {
+                opacity: landed.interpolate({
+                  inputRange: [SHARP_AT - 0.12, SHARP_AT, 1],
+                  outputRange: [0, 0.32, 0],
+                  extrapolate: 'clamp',
+                }),
+              },
+            ]}
+          />
+        </>
+      )}
     </Animated.View>
   );
 }
@@ -610,6 +643,9 @@ const S = StyleSheet.create({
     elevation: 10,
   },
   veil: { position: 'absolute', backgroundColor: 'rgba(247,240,228,0.35)' },
+  layer: { position: 'absolute' },
+  dim: { position: 'absolute', backgroundColor: '#000000' },
+  flash: { position: 'absolute', backgroundColor: '#fff4e4' },
   summary: {
     position: 'absolute',
     left: 0,
