@@ -85,8 +85,7 @@ function useSvgId(prefix: string) {
 
 /**
  * The signature exposure counter, built like a real disposable's: numbers
- * printed on a flat strip, with a dot between each, sliding behind a small
- * convex window. The strip itself is flat and moves straight up and down; all
+ * printed on a flat strip, sliding behind a small convex window. The strip itself is flat and moves straight up and down; all
  * the curvature comes from the glass, which magnifies the number under its
  * middle and squeezes, narrows and tips the ones near its rim, fishbowl-style.
  *
@@ -241,7 +240,7 @@ export function FilmCounter({
     >
       <View style={S.strip}>
         {faces.map((n, i) => (
-          <PrintedNumber key={n} n={n} position={position} ready={ready} size={numeralSize} withDot={i > 0} />
+          <PrintedNumber key={n} n={n} position={position} ready={ready} size={numeralSize} />
         ))}
         {infinite ? (
           // Printed where 100 would be, above a blank stretch of strip.
@@ -251,7 +250,6 @@ export function FilmCounter({
             position={position}
             ready={ready}
             size={NUMERAL_SIZE + 3}
-            withDot={false}
           />
         ) : null}
       </View>
@@ -263,8 +261,8 @@ export function FilmCounter({
 }
 
 /**
- * One printed number (and the dot printed just below it), as seen through
- * the bubble: flat on the strip, distorted only by the glass.
+ * One printed number, as seen through the bubble: flat on the strip,
+ * distorted only by the glass. Nothing is printed between the numbers.
  */
 function PrintedNumber({
   n,
@@ -272,7 +270,6 @@ function PrintedNumber({
   position,
   ready,
   size,
-  withDot,
 }: {
   n: number;
   /** Printed instead of the number at this place on the strip (∞). */
@@ -280,25 +277,15 @@ function PrintedNumber({
   position: SharedValue<number>;
   ready: SharedValue<number>;
   size: number;
-  withDot: boolean;
 }) {
   const numberStyle = useAnimatedStyle(() => lensed((position.get() - n) * PITCH, ready.get(), true));
-  // The dot is printed halfway to the number below.
-  const dotStyle = useAnimatedStyle(() => lensed((position.get() - n + 0.5) * PITCH, ready.get(), false));
 
   return (
-    <>
-      <Animated.View style={[S.slot, numberStyle]}>
-        <AppText style={[S.numeral, { fontSize: size }]} maxFontSizeMultiplier={1}>
-          {label ?? n}
-        </AppText>
-      </Animated.View>
-      {withDot ? (
-        <Animated.View style={[S.slot, dotStyle]}>
-          <View style={S.dot} />
-        </Animated.View>
-      ) : null}
-    </>
+    <Animated.View style={[S.slot, numberStyle]}>
+      <AppText style={[S.numeral, { fontSize: size }]} maxFontSizeMultiplier={1}>
+        {label ?? n}
+      </AppText>
+    </Animated.View>
   );
 }
 
@@ -418,12 +405,6 @@ const S = StyleSheet.create({
     textAlign: 'center',
     includeFontPadding: false,
     fontVariant: ['tabular-nums'],
-  },
-  dot: {
-    width: 3.5,
-    height: 3.5,
-    borderRadius: 1.75,
-    backgroundColor: 'rgba(255, 255, 255, 0.7)',
   },
   bubble: {
     borderRadius: RADIUS,
