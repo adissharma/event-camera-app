@@ -17,6 +17,26 @@
  */
 export const OPENING_SPIN_STEPS = 20;
 
+/**
+ * No limit: the strip has ∞ printed where 100 would be, with a run of numbers
+ * below it, so the counter spins up fast through the nineties into ∞ rather
+ * than simply showing it.
+ */
+export const INFINITY_FACE = 100;
+export const INFINITY_RUN_FROM = 60;
+
+/** The numbers printed below ∞, the run the strip spins up through. */
+export function infinityFaces(): number[] {
+  const faces: number[] = [];
+  for (let n = INFINITY_RUN_FROM; n < INFINITY_FACE; n += 1) faces.push(n);
+  return faces;
+}
+
+/** Where a spin up into ∞ starts: from where the strip is, within the printed run. */
+export function infinityRollStart(from: number): number {
+  return Math.min(INFINITY_FACE, Math.max(INFINITY_RUN_FROM, from));
+}
+
 /** Numbers printed beyond the window's reach, so the drum never looks blank. */
 const FACE_MARGIN = 3;
 
