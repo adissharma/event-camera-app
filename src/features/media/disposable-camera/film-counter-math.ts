@@ -24,11 +24,16 @@ export const OPENING_SPIN_STEPS = 20;
  */
 export const INFINITY_FACE = 100;
 export const INFINITY_RUN_FROM = 60;
+/**
+ * Places left blank just under ∞, so once it settles nothing is printed
+ * beneath it: it reads as no limit, not as the number after 99.
+ */
+const INFINITY_BLANK = 2;
 
 /** The numbers printed below ∞, the run the strip spins up through. */
 export function infinityFaces(): number[] {
   const faces: number[] = [];
-  for (let n = INFINITY_RUN_FROM; n < INFINITY_FACE; n += 1) faces.push(n);
+  for (let n = INFINITY_RUN_FROM; n < INFINITY_FACE - INFINITY_BLANK; n += 1) faces.push(n);
   return faces;
 }
 

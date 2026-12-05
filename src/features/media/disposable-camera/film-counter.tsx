@@ -244,14 +244,14 @@ export function FilmCounter({
           <PrintedNumber key={n} n={n} position={position} ready={ready} size={numeralSize} withDot={i > 0} />
         ))}
         {infinite ? (
-          // Printed where 100 would be, at the top of the run.
+          // Printed where 100 would be, above a blank stretch of strip.
           <PrintedNumber
             n={INFINITY_FACE}
             label="∞"
             position={position}
             ready={ready}
             size={NUMERAL_SIZE + 3}
-            withDot
+            withDot={false}
           />
         ) : null}
       </View>

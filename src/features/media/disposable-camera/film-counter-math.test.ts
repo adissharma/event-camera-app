@@ -106,11 +106,13 @@ describe('fishbowl', () => {
 });
 
 describe('infinity', () => {
-  it('prints the run below ∞, ending just under where ∞ sits', () => {
+  it('prints the run below ∞ with a blank stretch just under it', () => {
     const faces = infinityFaces();
     expect(faces[0]).toBe(INFINITY_RUN_FROM);
-    expect(faces[faces.length - 1]).toBe(INFINITY_FACE - 1);
     expect(faces).not.toContain(INFINITY_FACE);
+    // Nothing printed in the window's reach below ∞ once it settles.
+    expect(faces).not.toContain(INFINITY_FACE - 1);
+    expect(faces).not.toContain(INFINITY_FACE - 2);
   });
 
   it('spins up into ∞ from where the strip is, within the printed run', () => {
