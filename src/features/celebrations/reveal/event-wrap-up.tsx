@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
@@ -11,66 +11,108 @@ import {
   useWindowDimensions,
   type ImageSourcePropType,
 } from 'react-native';
-import { useEvent, useEventListener } from 'expo';
-import { VideoView, useVideoPlayer } from 'expo-video';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Circle, Defs, Ellipse, Path, RadialGradient, Stop } from 'react-native-svg';
 
 import { AppText } from '@/components/ui/text';
-import { ShimmerButton } from '@/components/ui/shimmer-button';
+import { ChevronLeftIcon, ImageIcon } from '@/components/ui/icons';
+import { SHIMMER_INK, ShimmerButton } from '@/components/ui/shimmer-button';
 import { colours, fontFamilies, layout, spacing, useMotion } from '@/design';
 import { copy } from '@/i18n';
 import { EventStatStrip } from '@/features/celebrations/event-stat-strip';
 import type { EventCountdown } from '@/features/celebrations/event-countdown';
 
 /**
- * The end of an event: the wrap-up every viewer sees when it finishes.
+ * The end of an event: the album, laid out like a scrapbook page under the
+ * lights of a party winding down.
  *
- * It opens on the camera, pre-rendered because it is the same for everyone:
- * the counter runs out, the door drops, the film pops out of the top and the
- * screen goes dark under a pink safelight (tools/camera-intro, `wrap.js` with
- * `?app&camera`). From there it is this event's own: its photographs unroll
- * on a strip of film and develop as they pass the light, lift off as prints
- * and settle above "That's a wrap!", the event's title and the stat strip the
- * event page carries.
+ * It builds. The page starts dark, with only a string of little LED lights
+ * glowing. The first print fades in where it lies, out of focus, and racks
+ * slowly into focus, with a soft flash of light as it snaps sharp; the next
+ * come a little quicker, then quicker again, and with each one the room
+ * warms and the lights come up. After a beat the biggest lands
+ * last, on top, into a warm glow. Then "That's a wrap!", the event's title
+ * and its numbers, counting up. Once down, the prints drift a few pixels,
+ * like paper in a breeze, and the lights go on glowing in and out.
  *
- * Before the reveal the film does not develop. The frames pass the light and
- * stay as blurred negatives, and the closing line says when they will be
- * ready. When the reveal lands while this is open, the frames develop where
- * they are.
+ * Before the reveal the prints land blurred, and the closing line says when
+ * they will be ready. When the reveal lands while this is open, they sharpen
+ * where they are.
  */
 
-const CAMERA_FILM = require('../../../../assets/video/wrap-camera.mp4');
-/** When the counter hits zero in the camera film, for the haptic. */
-const ZERO_AT_MS = 1500;
-
-/** Laid out at 1080 wide, as the film was, and scaled to the screen. */
+/** Laid out at 1080 wide and scaled to the screen. */
 const BASE_W = 1080;
-const FRAME = { w: 420, h: 560, margin: 78, gap: 44 };
-/** Where the safelight sits, as a share of the screen's height. */
-const BAND = 0.42;
-/** How long the strip takes to unroll, and the pause before the prints lift. */
-const STRIP_MS = 3300;
-const LIFT_PAUSE_MS = 150;
-const MAX_FRAMES = 9;
+const MAX_PRINTS = 9;
 
-/** Where each print lands (share of the screen; width at 1080; degrees), and the order they are drawn, back to front. */
-const SLOTS = [
-  { x: 0.5, y: 0.235, w: 340, r: -2 },
-  { x: 0.2, y: 0.185, w: 270, r: -10 },
-  { x: 0.8, y: 0.185, w: 270, r: 9 },
-  { x: 0.33, y: 0.09, w: 235, r: 6 },
-  { x: 0.67, y: 0.085, w: 235, r: -7 },
-  { x: 0.1, y: 0.32, w: 220, r: -4 },
-  { x: 0.9, y: 0.32, w: 220, r: 5 },
-  { x: 0.3, y: 0.355, w: 230, r: 7 },
-  { x: 0.7, y: 0.355, w: 230, r: -6 },
+/**
+ * Where each print lies (share of the screen; width at 1080; degrees).
+ */
+const PAGE = [
+  { x: 0.24, y: 0.15, w: 300, r: -8 },
+  { x: 0.76, y: 0.13, w: 290, r: 7 },
+  { x: 0.1, y: 0.33, w: 250, r: 5 },
+  { x: 0.9, y: 0.32, w: 250, r: -6 },
+  { x: 0.33, y: 0.36, w: 260, r: 4 },
+  { x: 0.68, y: 0.37, w: 260, r: -4 },
+  { x: 0.5, y: 0.235, w: 360, r: -2 },
+  { x: 0.08, y: 0.12, w: 220, r: -12 },
+  { x: 0.93, y: 0.16, w: 210, r: 11 },
 ] as const;
-const DRAW_ORDER = [3, 4, 5, 6, 1, 2, 7, 8, 0];
+/** The order the prints land in, which is also back to front: the big one last, on top. */
+const LAND_ORDER = [7, 8, 0, 1, 2, 3, 4, 5, 6];
+/** The big centre print, which lands last into the glow. */
+const HERO = 6;
 
-type Phase = 'camera' | 'strip' | 'prints';
+/**
+ * The build: the gap between one print snapping sharp and the next, long at
+ * first and shorter each time, then a held beat before the last. Rolls
+ * shorter than nine take the tail of it, so they still accelerate into the
+ * finish.
+ */
+const GAPS_MS = [520, 400, 320, 260, 210, 180, 160, 140];
+const HERO_BEAT_MS = 260;
+const FIRST_MS = 900;
+/** How long one print takes to come into focus: the early ones slower, the last slowest. */
+const FOCUS_SLOW_MS = 1250;
+const FOCUS_FAST_MS = 850;
+const FOCUS_HERO_MS = 1400;
+/** How far through its focus a print is when it snaps sharp. */
+const SHARP_AT = 0.75;
+const COUNT_MS = 1100;
+
+/**
+ * The party's lights: a few large, soft, out-of-focus glows, and a string of
+ * little LED points, each glowing up and down on its own. Where (share of the screen),
+ * how big (radius at 1080) and how bright.
+ */
+const GLOWS = [
+  { x: 0.14, y: 0.06, r: 80, a: 0.32 },
+  { x: 0.92, y: 0.3, r: 70, a: 0.24 },
+  { x: 0.06, y: 0.55, r: 76, a: 0.2 },
+  { x: 0.86, y: 0.8, r: 90, a: 0.16 },
+] as const;
+const LEDS = (() => {
+  // Two loose strings sagging across the page, and a few strays: seeded, so
+  // every appearance hangs them the same.
+  let seed = 7;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  const string = (y0: number, sag: number, n: number) =>
+    Array.from({ length: n }, (_, i) => {
+      const u = (i + 0.5) / n;
+      return {
+        x: u + (rand() - 0.5) * 0.02,
+        y: y0 + sag * 4 * u * (1 - u) + (rand() - 0.5) * 0.008,
+        r: 14 + rand() * 12,
+        a: 0.55 + rand() * 0.4,
+      };
+    });
+  return [
+    ...string(0.46, 0.05, 7),
+    ...Array.from({ length: 3 }, () => ({ x: rand(), y: 0.62 + rand() * 0.34, r: 12 + rand() * 10, a: 0.35 + rand() * 0.3 })),
+  ];
+})();
 
 export interface EventWrapUpProps {
   visible: boolean;
@@ -84,7 +126,7 @@ export interface EventWrapUpProps {
   countdownLabel: string;
   /** The host is keeping the photos private, so there is no reveal to wait for. */
   guestsNeverSeePhotos?: boolean;
-  /** The event's first photographs, which develop on the strip. Up to nine are used. */
+  /** The event's first photographs. Up to nine are used. */
   thumbnails: ImageSourcePropType[];
   /** True while the post-countdown server confirmation is in flight. */
   confirming?: boolean;
@@ -94,7 +136,7 @@ export interface EventWrapUpProps {
 }
 
 export function EventWrapUp(props: EventWrapUpProps) {
-  // Mounted only while showing, so every appearance starts from the counter.
+  // Mounted only while showing, so every appearance lays the page out afresh.
   return (
     <Modal
       visible={props.visible}
@@ -104,12 +146,13 @@ export function EventWrapUp(props: EventWrapUpProps) {
       onRequestClose={props.onDismiss}
       presentationStyle="fullScreen"
     >
-      {props.visible ? <WrapUpScreen {...props} /> : null}
+      {props.visible ? <ScrapbookPage {...props} /> : null}
     </Modal>
   );
 }
 
-function WrapUpScreen({
+/** The page on its own, for a screen that is already full-screen (the sample album's). */
+export function ScrapbookPage({
   state,
   eventName,
   photoCount,
@@ -127,121 +170,115 @@ function WrapUpScreen({
   const { reduceMotion } = useMotion();
   const k = W / BASE_W;
   const revealed = state === 'revealed' && !guestsNeverSeePhotos;
-  const photos = useMemo(() => thumbnails.slice(0, MAX_FRAMES), [thumbnails]);
+  const prints = useMemo(() => thumbnails.slice(0, MAX_PRINTS), [thumbnails]);
+  // A short roll fills the page from the front: the big centre print first.
+  // Drawn in the order they land, so each print lies on the last.
+  const slots = useMemo(() => LAND_ORDER.slice(-prints.length), [prints.length]);
 
-  const fw = FRAME.w * k;
-  const fh = FRAME.h * k;
-  const stripW = fw + FRAME.margin * 2 * k;
-  const pitch = fh + FRAME.gap * k;
-  const band = H * BAND;
-  // At rest, the fifth frame (or the last, on a short roll) sits a little below the light.
-  const restFrame = Math.min(4, Math.max(0, photos.length - 1));
-  const headEnd = H * 0.62 + (restFrame + 0.5) * pitch;
-
-  const [phase, setPhase] = useState<Phase>(reduceMotion ? 'prints' : 'camera');
-  const head = useRef(new Animated.Value(reduceMotion ? headEnd : -40)).current;
-  const lift = useRef(photos.map(() => new Animated.Value(reduceMotion ? 1 : 0))).current;
-  const stripOpacity = useRef(new Animated.Value(1)).current;
-  const light = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
-  const text = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
-  /** 0 before the reveal, 1 after: whether passing the light develops a frame. */
-  const develop = useRef(new Animated.Value(revealed ? 1 : 0)).current;
-
-  // ── The camera, then the strip ───────────────────────────────────
-  const player = useVideoPlayer(CAMERA_FILM, (instance) => {
-    instance.muted = true;
-    instance.loop = false;
-  });
-  const { status } = useEvent(player, 'statusChange', { status: player.status });
-  const toStrip = useCallback(() => setPhase((p) => (p === 'camera' ? 'strip' : p)), []);
-  useEventListener(player, 'playToEnd', toStrip);
-
-  useEffect(() => {
-    if (phase !== 'camera') return;
-    if (status === 'readyToPlay') player.play();
-    if (status === 'error') toStrip();
-  }, [phase, player, status, toStrip]);
-
-  // A film that never starts still hands over to the strip.
-  useEffect(() => {
-    if (phase !== 'camera') return;
-    const unready = setTimeout(() => {
-      if (player.status !== 'readyToPlay') toStrip();
-    }, 2500);
-    const ceiling = setTimeout(toStrip, 7000);
-    const zero = setTimeout(() => {
-      if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    }, ZERO_AT_MS);
-    return () => {
-      clearTimeout(unready);
-      clearTimeout(ceiling);
-      clearTimeout(zero);
-    };
-  }, [phase, player, toStrip]);
-
-  // The strip unrolls, then the prints lift off it and the words arrive.
-  useEffect(() => {
-    if (phase !== 'strip') return;
-    const run = Animated.sequence([
-      Animated.timing(head, {
-        toValue: headEnd,
-        duration: STRIP_MS,
-        easing: Easing.out(Easing.quad),
-        useNativeDriver: true,
-      }),
-      Animated.delay(LIFT_PAUSE_MS),
-    ]);
-    run.start(({ finished }) => {
-      if (finished) setPhase('prints');
+  // When each print snaps sharp: the gaps tighten as the roll goes, with a beat before the last.
+  const landsAt = useMemo(() => {
+    const gaps = GAPS_MS.slice(-(slots.length - 1));
+    let at = FIRST_MS;
+    return slots.map((slot, index) => {
+      if (index > 0) at += gaps[index - 1] + (slot === HERO ? HERO_BEAT_MS : 0);
+      return at;
     });
-    return () => run.stop();
-  }, [head, headEnd, phase]);
+  }, [slots]);
+  const lastLandsAt = landsAt[landsAt.length - 1] ?? FIRST_MS;
+
+  const still = reduceMotion ? 1 : 0;
+  /** How far the room has warmed: rises a step with every print. */
+  const warm = useRef(new Animated.Value(still)).current;
+  const landed = useRef(slots.map(() => new Animated.Value(still))).current;
+  const bloom = useRef(new Animated.Value(still)).current;
+  const text = useRef(new Animated.Value(still)).current;
+  const breeze = useRef(new Animated.Value(0)).current;
+  const sharp = useRef(new Animated.Value(revealed ? 1 : 0)).current;
+  const [counted, setCounted] = useState(reduceMotion ? 1 : 0);
 
   useEffect(() => {
-    if (phase !== 'prints' || reduceMotion) return;
-    // Before the reveal the prints come off as negatives, and sharpen in the
-    // pile when it lands.
-    const prints = Animated.parallel([
-          Animated.timing(stripOpacity, { toValue: 0, duration: 420, delay: 100, useNativeDriver: true }),
-          Animated.stagger(
-            65,
-            liftOrder(photos.length, restFrame).map((index) =>
-              Animated.spring(lift[index], {
-                toValue: 1,
-                damping: 14,
-                stiffness: 120,
-                mass: 0.9,
-                useNativeDriver: true,
-              }),
-            ),
-          ),
-        ]);
-    const words = Animated.parallel([
-      Animated.timing(light, { toValue: 1, duration: 900, useNativeDriver: true }),
-      Animated.timing(text, {
-        toValue: 1,
-        duration: 700,
-        delay: revealed ? 650 : 250,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
+    if (reduceMotion) return;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const tap = (style: Haptics.ImpactFeedbackStyle, at: number) => {
+      if (Platform.OS !== 'web') timers.push(setTimeout(() => void Haptics.impactAsync(style), at));
+    };
+
+    // The room starts barely lit and comes up a step as each print comes sharp.
+    const room = Animated.sequence([
+      Animated.timing(warm, { toValue: 0.25, duration: FIRST_MS, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+      ...landsAt.map((at, index) =>
+        Animated.timing(warm, {
+          toValue: 0.25 + 0.75 * ((index + 1) / landsAt.length),
+          duration: Math.max(120, (landsAt[index + 1] ?? at + 600) - at),
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ),
     ]);
-    const all = Animated.parallel([prints, words]);
+
+    // Each print fades in where it lies, out of focus, and racks into focus,
+    // the early ones slowly, the later ones quicker, the last slowest of all.
+    const glides = slots.map((slot, index) => {
+      const share = slots.length > 1 ? index / (slots.length - 1) : 1;
+      const duration =
+        slot === HERO ? FOCUS_HERO_MS : FOCUS_SLOW_MS + (FOCUS_FAST_MS - FOCUS_SLOW_MS) * share;
+      const start = Math.max(0, landsAt[index] - duration * SHARP_AT);
+      tap(slot === HERO ? Haptics.ImpactFeedbackStyle.Medium : Haptics.ImpactFeedbackStyle.Light, landsAt[index]);
+      return Animated.sequence([
+        Animated.delay(start),
+        Animated.timing(landed[index], {
+          toValue: 1,
+          duration,
+          easing: Easing.inOut(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]);
+    });
+
+    const glow = Animated.sequence([
+      Animated.delay(lastLandsAt - 150),
+      Animated.timing(bloom, { toValue: 1, duration: 1100, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+    ]);
+    const words = Animated.sequence([
+      Animated.delay(lastLandsAt + 450),
+      Animated.timing(text, { toValue: 1, duration: 700, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+    ]);
+    const all = Animated.parallel([room, ...glides, glow, words]);
     all.start();
-    const landed =
-      revealed && Platform.OS !== 'web'
-        ? setTimeout(() => void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success), 700)
-        : undefined;
+
+    // The numbers count up as they arrive.
+    let frame = 0;
+    const countFrom = Date.now() + lastLandsAt + 550;
+    const step = () => {
+      const u = Math.min(1, Math.max(0, (Date.now() - countFrom) / COUNT_MS));
+      setCounted(1 - (1 - u) ** 3);
+      if (u < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+
+    // Then, for as long as it is open, the prints drift.
+    const drift = Animated.loop(
+      Animated.sequence([
+        Animated.timing(breeze, { toValue: 1, duration: 5500, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(breeze, { toValue: 0, duration: 5500, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      ]),
+    );
+    drift.start();
+
     return () => {
       all.stop();
-      clearTimeout(landed);
+      drift.stop();
+      timers.forEach(clearTimeout);
+      cancelAnimationFrame(frame);
     };
-  }, [light, lift, phase, photos.length, reduceMotion, restFrame, revealed, stripOpacity, text]);
+    // Laid out once per appearance.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  // The reveal landing while this is open develops the frames in place.
+  // The reveal landing while this is open sharpens the prints in place.
   useEffect(() => {
-    Animated.timing(develop, { toValue: revealed ? 1 : 0, duration: 900, useNativeDriver: true }).start();
-  }, [develop, revealed]);
+    Animated.timing(sharp, { toValue: revealed ? 1 : 0, duration: 900, useNativeDriver: true }).start();
+  }, [revealed, sharp]);
 
   const message = guestsNeverSeePhotos
     ? copy.create.guestsNeverSeeBody
@@ -250,89 +287,102 @@ function WrapUpScreen({
       : confirming
         ? 'Unlocking your photos…'
         : countdownLabel
-          ? `Your photos are developing. Ready in ${countdownLabel}.`
+          ? `Your photos are on their way. Ready in ${countdownLabel}.`
           : 'Your host will share the photos soon.';
 
   const textStyle = {
     opacity: text,
-    transform: [{ translateY: text.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) }],
+    transform: [{ translateY: text.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) }],
   };
+  const hero = PAGE[HERO];
+  const heroShown = slots.includes(HERO);
+  // The lights are never fully dark: a party's lights are on before the photos are.
+  const lightsUp = warm.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] });
 
   return (
     <View style={S.root}>
-      {/* The camera, which stays on its last frame as the darkroom behind the strip. */}
-      {!reduceMotion ? (
-        <VideoView
-          player={player}
-          style={S.fill}
-          contentFit="cover"
-          nativeControls={false}
-          allowsPictureInPicture={false}
-          playsInline
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-        />
-      ) : (
-        <View style={[S.fill, S.darkroom]} />
-      )}
+      {/* Dusk: plum into black, warmed by a low amber light as the page fills. */}
+      <LinearGradient colors={['#2a0f2c', '#14081a', '#08040a']} locations={[0, 0.55, 1]} style={S.fill} />
+      <Animated.View style={[S.fill, { opacity: warm }]} pointerEvents="none">
+        <Svg width={W} height={H}>
+          <Defs>
+            <RadialGradient id="dusk" cx="50%" cy="26%" rx="75%" ry="40%">
+              <Stop offset="0" stopColor="#ff9a5a" stopOpacity="0.32" />
+              <Stop offset="0.55" stopColor="#c2456e" stopOpacity="0.12" />
+              <Stop offset="1" stopColor="#c2456e" stopOpacity="0" />
+            </RadialGradient>
+          </Defs>
+          <Ellipse cx={W / 2} cy={H * 0.26} rx={W * 0.75} ry={H * 0.4} fill="url(#dusk)" />
+        </Svg>
+      </Animated.View>
 
-      {/* The strip and the light it develops under. */}
-      {phase !== 'camera' ? (
-        <Animated.View style={[S.fill, { opacity: stripOpacity }]} pointerEvents="none">
-          {photos.map((source, index) => (
-            <StripFrame
-              key={index}
-              index={index}
-              source={source}
-              head={head}
-              develop={develop}
-              lifted={lift[index]}
-              left={(W - stripW) / 2}
-              fw={fw}
-              fh={fh}
-              k={k}
-              pitch={pitch}
-              band={band}
-              blurred={!revealed}
-            />
-          ))}
-          <Safelight band={band} />
+      {/* The party's lights: soft glows, and little LEDs glowing in and out. */}
+      <Animated.View style={[S.fill, { opacity: lightsUp }]} pointerEvents="none">
+        {GLOWS.map((light, index) => (
+          <Light key={`g${index}`} light={light} W={W} H={H} k={k} soft animate={!reduceMotion} seed={index + 1} />
+        ))}
+        {LEDS.map((light, index) => (
+          <Light key={`l${index}`} light={light} W={W} H={H} k={k} animate={!reduceMotion} seed={index + 11} />
+        ))}
+      </Animated.View>
+
+      {/* The warm glow the last print lands into. */}
+      {heroShown ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            S.bloom,
+            {
+              left: hero.x * W - hero.w * k * 1.3,
+              top: hero.y * H - hero.w * k * 1.3,
+              width: hero.w * k * 2.6,
+              height: hero.w * k * 2.6,
+              opacity: bloom.interpolate({
+                inputRange: [0, 0.35, 1],
+                outputRange: [0, revealed ? 1 : 0.5, revealed ? 0.7 : 0.35],
+              }),
+              transform: [{ scale: bloom.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }) }],
+            },
+          ]}
+        >
+          <Svg width="100%" height="100%" viewBox="0 0 100 100">
+            <Defs>
+              <RadialGradient id="bloom" cx="50%" cy="50%" r="50%">
+                <Stop offset="0" stopColor="#ffc38a" stopOpacity="0.55" />
+                <Stop offset="0.5" stopColor="#ff8a7a" stopOpacity="0.18" />
+                <Stop offset="1" stopColor="#ff8a7a" stopOpacity="0" />
+              </RadialGradient>
+            </Defs>
+            <Circle cx="50" cy="50" r="50" fill="url(#bloom)" />
+          </Svg>
         </Animated.View>
       ) : null}
 
-      {/* Up out of the darkroom into a soft violet for the words. */}
-      <Animated.View style={[S.fill, { opacity: light }]} pointerEvents="none">
-        <LinearGradient
-          colors={['#2a1160', '#160a33', '#07030f']}
-          locations={[0, 0.45, 1]}
-          style={S.fill}
-        />
-      </Animated.View>
-
-      {/* The prints, back to front. */}
-      {DRAW_ORDER.filter((index) => index < photos.length).map((index) => (
-        <Print
-          key={index}
-          index={index}
-          source={photos[index]}
-          lift={lift[index]}
-          develop={develop}
-          blurred={!revealed}
-          W={W}
-          H={H}
-          k={k}
-          fw={fw}
-          from={{ x: W / 2, y: headEnd - (index + 0.5) * pitch }}
-        />
-      ))}
+      <View style={S.fill} pointerEvents="none">
+        {slots.map((slot, index) => (
+          <Print
+            key={slot}
+            source={prints[index]}
+            slot={PAGE[slot]}
+            landed={landed[index]}
+            breeze={breeze}
+            sharp={sharp}
+            blurred={!revealed}
+            sway={(slot % 3) - 1}
+            W={W}
+            H={H}
+            k={k}
+          />
+        ))}
+      </View>
 
       {/* That's a wrap, the event, and its numbers, as the event page sets them. */}
       <Animated.View
-        style={[S.summary, { top: H * 0.5 }, textStyle]}
+        style={[S.summary, { top: H * 0.52 }, textStyle]}
         pointerEvents="none"
         accessibilityLiveRegion="polite"
       >
-        <AppText variant="eyebrow" tone="secondary" align="center">
+        <AppText variant="eyebrow" align="center" style={S.eyebrow}>
           That’s a wrap!
         </AppText>
         <AppText style={S.title} align="center" numberOfLines={3}>
@@ -343,7 +393,11 @@ function WrapUpScreen({
             {copy.create.guestsNeverSeeTitle}
           </AppText>
         ) : (
-          <EventStatStrip photoCount={photoCount} joinedCount={joinedCount} countdown={countdown} />
+          <EventStatStrip
+            photoCount={Math.round(photoCount * counted)}
+            joinedCount={Math.round(joinedCount * counted)}
+            countdown={countdown}
+          />
         )}
         {message ? (
           <AppText variant="body" tone="secondary" align="center" style={S.message}>
@@ -352,12 +406,17 @@ function WrapUpScreen({
         ) : null}
       </Animated.View>
 
-      <Animated.View
-        style={[S.actions, { top: H * 0.835 - 40 }, textStyle]}
-        pointerEvents={phase === 'prints' ? 'box-none' : 'none'}
-      >
+      <Animated.View style={[S.actions, { top: H * 0.835 - 40 }, textStyle]} pointerEvents="box-none">
         <ShimmerButton
           label={revealed ? 'Open the album' : 'Back to event'}
+          // Not the button's default plus, which is for creating an event.
+          icon={
+            revealed ? (
+              <ImageIcon size={20} color={SHIMMER_INK} />
+            ) : (
+              <ChevronLeftIcon size={20} color={SHIMMER_INK} />
+            )
+          }
           onPress={revealed ? onViewPhotos : onDismiss}
         />
       </Animated.View>
@@ -377,184 +436,216 @@ function WrapUpScreen({
   );
 }
 
-/** The prints lift in view first, then the rest fly in from off the strip. */
-function liftOrder(count: number, rest: number): number[] {
-  return Array.from({ length: count }, (_, index) => index).sort(
-    (a, b) => Math.abs(a - rest) - Math.abs(b - rest) || a - b,
-  );
-}
-
 /* ────────────────────────────────────────────────────────────────
-   One frame of the strip
+   One light: a soft glow, or a little LED with a halo, glowing in and out
    ──────────────────────────────────────────────────────────────── */
 
-function StripFrame({
-  index,
-  source,
-  head,
-  develop,
-  lifted,
-  left,
-  fw,
-  fh,
+function Light({
+  light,
+  W,
+  H,
   k,
-  pitch,
-  band,
-  blurred,
+  soft = false,
+  animate,
+  seed,
 }: {
-  index: number;
-  source: ImageSourcePropType;
-  head: Animated.Value;
-  develop: Animated.Value;
-  lifted: Animated.Value;
-  left: number;
-  fw: number;
-  fh: number;
+  light: { x: number; y: number; r: number; a: number };
+  W: number;
+  H: number;
   k: number;
-  pitch: number;
-  band: number;
-  blurred: boolean;
+  /** A large out-of-focus glow rather than a little LED. */
+  soft?: boolean;
+  animate: boolean;
+  seed: number;
 }) {
-  const margin = FRAME.margin * k;
-  // Where this frame's top edge is, as the strip's leading edge (`head`) comes down.
-  const offset = (index + 1) * pitch;
-  const top = Animated.subtract(head, offset);
-  // The part of the frame still above the light stays a negative: a wipe that
-  // follows the line down the frame as the strip passes through it.
-  const reach = band + offset - FRAME.gap * k * 0.5;
-  const wipe = head.interpolate({
-    inputRange: [reach - fh, reach],
-    outputRange: [0, -fh],
-    extrapolate: 'clamp',
-  });
-  // Before the reveal nothing develops: the negative stays over the whole frame.
-  const negative = Animated.multiply(wipe, develop);
-  const holes = Array.from({ length: 6 }, (_, j) => (j + 0.5) * (pitch / 6) - 18 * k);
+  const r = light.r * k;
+  const level = useRef(new Animated.Value(1)).current;
 
+  useEffect(() => {
+    if (!animate) return;
+    // Each glows down and up again on its own slow rhythm, never in step
+    // with its neighbours: the LEDs breathe deeper, the big glows barely.
+    let n = seed * 9301 + 49297;
+    const rand = () => ((n = (n * 9301 + 49297) % 233280) / 233280);
+    const steps: Animated.CompositeAnimation[] = [Animated.delay(rand() * 1500)];
+    for (let i = 0; i < 4; i++) {
+      const low = soft ? 0.6 + rand() * 0.25 : 0.2 + rand() * 0.3;
+      const out = (soft ? 1800 : 1300) + rand() * 1400;
+      const back = (soft ? 1800 : 1300) + rand() * 1400;
+      steps.push(
+        Animated.timing(level, { toValue: low, duration: out, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(level, { toValue: 1, duration: back, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.delay(200 + rand() * 900),
+      );
+    }
+    const loop = Animated.loop(Animated.sequence(steps));
+    loop.start();
+    return () => loop.stop();
+  }, [animate, level, seed, soft]);
+
+  const glow = soft ? r : r * 2.4;
   return (
     <Animated.View
-      style={[
-        S.frame,
-        { left, width: fw + margin * 2, height: pitch + 1, transform: [{ translateY: top }] },
-      ]}
+      style={{
+        position: 'absolute',
+        left: light.x * W - glow,
+        top: light.y * H - glow,
+        width: glow * 2,
+        height: glow * 2,
+        opacity: Animated.multiply(level, light.a),
+      }}
     >
-      {holes.map((y, j) => (
-        <View key={j}>
-          <View style={[S.hole, { top: y, left: margin / 2 - 13 * k, width: 26 * k, height: 36 * k, borderRadius: 6 * k }]} />
-          <View style={[S.hole, { top: y, right: margin / 2 - 13 * k, width: 26 * k, height: 36 * k, borderRadius: 6 * k }]} />
-        </View>
-      ))}
-      <View style={[S.picture, { left: margin, top: (FRAME.gap * k) / 2, width: fw, height: fh }]}>
-        {/* Once lifted, the print has gone and leaves the frame empty. */}
-        <Animated.View style={[StyleSheet.absoluteFill, { opacity: Animated.subtract(1, lifted.interpolate({ inputRange: [0, 0.05], outputRange: [0, 1], extrapolate: 'clamp' })) }]}>
-          <Image source={source} style={S.fill} resizeMode="cover" blurRadius={blurred ? 18 : 0} />
-          <Animated.View style={[S.negative, { height: fh, transform: [{ translateY: negative }] }]}>
-            <Image source={source} style={[S.fill, S.negativeImage]} resizeMode="cover" blurRadius={blurred ? 18 : 6} />
-            <View style={[S.fill, S.negativeTint]} />
-          </Animated.View>
-        </Animated.View>
-      </View>
-      <AppText style={[S.edge, { left: 6 * k, top: pitch / 2, fontSize: 18 * k }]}>{`STILLS 400  ${index + 1}`}</AppText>
+      <Svg width="100%" height="100%" viewBox="0 0 100 100">
+        {/* Stops written out per kind: react-native-svg takes no Fragment inside a gradient. */}
+        <Defs>
+          {soft ? (
+            <RadialGradient id="glow" cx="50%" cy="50%" r="50%">
+              <Stop offset="0" stopColor="#ffd9a8" stopOpacity="0.8" />
+              <Stop offset="0.6" stopColor="#ffb27a" stopOpacity="0.3" />
+              <Stop offset="1" stopColor="#ff9a7a" stopOpacity="0" />
+            </RadialGradient>
+          ) : (
+            // A bright point with a warm halo around it.
+            <RadialGradient id="led" cx="50%" cy="50%" r="50%">
+              <Stop offset="0" stopColor="#fff6e2" stopOpacity="1" />
+              <Stop offset="0.12" stopColor="#ffe0b0" stopOpacity="0.95" />
+              <Stop offset="0.3" stopColor="#ffb878" stopOpacity="0.35" />
+              <Stop offset="1" stopColor="#ff9a7a" stopOpacity="0" />
+            </RadialGradient>
+          )}
+        </Defs>
+        <Circle cx="50" cy="50" r="50" fill={soft ? 'url(#glow)' : 'url(#led)'} />
+      </Svg>
     </Animated.View>
   );
 }
 
-/** The pink line the film develops under, and its glow. */
-function Safelight({ band }: { band: number }) {
-  return (
-    <View style={[S.fill]} pointerEvents="none">
-      <LinearGradient
-        colors={['rgba(255,70,160,0)', 'rgba(255,70,160,0.22)', 'rgba(255,70,160,0)']}
-        style={[S.glow, { top: band - 220, height: 440 }]}
-      />
-      <View style={[S.line, { top: band - 1.5 }]} />
-    </View>
-  );
-}
-
 /* ────────────────────────────────────────────────────────────────
-   A print, lifting off the strip and settling in the pile
+   A print, coming into focus where it lies
    ──────────────────────────────────────────────────────────────── */
 
 function Print({
-  index,
   source,
-  lift,
-  develop,
+  slot,
+  landed,
+  breeze,
+  sharp,
   blurred,
+  sway,
   W,
   H,
   k,
-  fw,
-  from,
 }: {
-  index: number;
   source: ImageSourcePropType;
-  lift: Animated.Value;
-  develop: Animated.Value;
+  slot: (typeof PAGE)[number];
+  landed: Animated.Value;
+  breeze: Animated.Value;
+  sharp: Animated.Value;
   blurred: boolean;
+  /** -1, 0 or 1: which way this one drifts, so neighbours never move together. */
+  sway: number;
   W: number;
   H: number;
   k: number;
-  fw: number;
-  from: { x: number; y: number };
 }) {
-  const slot = SLOTS[index];
   const w = slot.w * k;
   const h = (w * 4) / 3;
-  const pad = w * 0.045;
-  const to = { x: slot.x * W, y: slot.y * H };
+  const pad = w * 0.05;
+  const cx = slot.x * W;
+  const cy = slot.y * H;
+  const drift = 3 + Math.abs(sway) * 2;
+  const picture = { left: pad, top: pad, width: w, height: h };
+
   const style = {
-    opacity: lift.interpolate({ inputRange: [0, 0.02, 1], outputRange: [0, 1, 1] }),
+    // In quickly, still soft, so the eye is on the focus, not the arrival.
+    opacity: landed.interpolate({ inputRange: [0, 0.22], outputRange: [0, 1], extrapolate: 'clamp' }),
     transform: [
-      { translateX: lift.interpolate({ inputRange: [0, 1], outputRange: [from.x - w / 2 - pad, to.x - w / 2 - pad] }) },
-      { translateY: lift.interpolate({ inputRange: [0, 1], outputRange: [from.y - h / 2 - pad, to.y - h / 2 - pad] }) },
-      { scale: lift.interpolate({ inputRange: [0, 1], outputRange: [fw / w, 1] }) },
-      { rotate: lift.interpolate({ inputRange: [0, 1], outputRange: ['0deg', `${slot.r}deg`] }) },
+      { translateX: breeze.interpolate({ inputRange: [0, 1], outputRange: [0, sway * 2] }) },
+      {
+        translateY: Animated.add(
+          landed.interpolate({ inputRange: [0, 1], outputRange: [10 * k, 0] }),
+          breeze.interpolate({ inputRange: [0, 1], outputRange: [0, (sway || 1) * -drift] }),
+        ),
+      },
+      // A touch large while soft, settling to size as it sharpens.
+      { scale: landed.interpolate({ inputRange: [0, 1], outputRange: [1.07, 1] }) },
+      {
+        rotate: breeze.interpolate({
+          inputRange: [0, 1],
+          outputRange: [`${slot.r}deg`, `${slot.r + sway * 0.6}deg`],
+        }),
+      },
     ],
   };
+
   return (
-    <Animated.View style={[S.print, { width: w + pad * 2, height: h + pad * 2, padding: pad }, style]} pointerEvents="none">
-      <Image source={source} style={{ width: w, height: h }} resizeMode="cover" blurRadius={blurred ? 18 : 0} />
-      {/* Still a negative until the reveal; it clears when the photos are out. */}
-      <Animated.View
-        style={[S.printNegative, { left: pad, top: pad, width: w, height: h, opacity: Animated.subtract(1, develop) }]}
-      />
+    <Animated.View
+      style={[
+        S.print,
+        { left: cx - w / 2 - pad, top: cy - h / 2 - pad, width: w + pad * 2, height: h + pad * 2, padding: pad },
+        style,
+      ]}
+    >
+      <Image source={source} style={{ width: w, height: h }} resizeMode="cover" blurRadius={blurred ? 10 : 0} />
+      {blurred ? (
+        // Not out yet: it stays soft under a light wash, lifted when the photos are.
+        <Animated.View style={[S.veil, picture, { opacity: Animated.subtract(1, sharp) }]} />
+      ) : (
+        <>
+          {/* The rack focus: a light blur under a heavy one, each giving way in turn. */}
+          <Animated.Image
+            source={source}
+            resizeMode="cover"
+            blurRadius={3}
+            style={[S.layer, picture, { opacity: landed.interpolate({ inputRange: [0, 0.55, SHARP_AT], outputRange: [1, 1, 0], extrapolate: 'clamp' }) }]}
+          />
+          <Animated.Image
+            source={source}
+            resizeMode="cover"
+            blurRadius={10}
+            style={[S.layer, picture, { opacity: landed.interpolate({ inputRange: [0, 0.3, 0.58], outputRange: [1, 1, 0], extrapolate: 'clamp' }) }]}
+          />
+          {/* Dim while out of focus, coming up to full as it sharpens... */}
+          <Animated.View
+            style={[S.dim, picture, { opacity: landed.interpolate({ inputRange: [0, SHARP_AT], outputRange: [0.45, 0], extrapolate: 'clamp' }) }]}
+          />
+          {/* ...with a soft flash of light the moment it snaps sharp. */}
+          <Animated.View
+            style={[
+              S.flash,
+              picture,
+              {
+                opacity: landed.interpolate({
+                  inputRange: [SHARP_AT - 0.12, SHARP_AT, 1],
+                  outputRange: [0, 0.32, 0],
+                  extrapolate: 'clamp',
+                }),
+              },
+            ]}
+          />
+        </>
+      )}
     </Animated.View>
   );
 }
 
 const S = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000000' },
+  root: { flex: 1, backgroundColor: '#08040a' },
   fill: { ...StyleSheet.absoluteFill, width: '100%', height: '100%' },
-  darkroom: { backgroundColor: '#14050f' },
-  frame: { position: 'absolute', top: 0, backgroundColor: '#2a1509' },
-  hole: { position: 'absolute', backgroundColor: '#14050f' },
-  picture: { position: 'absolute', overflow: 'hidden', backgroundColor: '#140a05' },
-  // The undeveloped film: the picture faint under an orange base.
-  negative: { position: 'absolute', left: 0, right: 0, top: 0, overflow: 'hidden', backgroundColor: '#d98a4a' },
-  negativeImage: { opacity: 0.38 },
-  negativeTint: { backgroundColor: 'rgba(214,120,52,0.55)' },
-  edge: {
-    position: 'absolute',
-    color: 'rgba(242,154,60,0.85)',
-    fontFamily: fontFamilies.textMedium,
-    transform: [{ rotate: '-90deg' }],
-  },
-  glow: { position: 'absolute', left: 0, right: 0 },
-  line: { position: 'absolute', left: 0, right: 0, height: 3, backgroundColor: 'rgba(255,220,238,0.85)' },
+  bloom: { position: 'absolute' },
   print: {
     position: 'absolute',
-    left: 0,
-    top: 0,
-    backgroundColor: '#f6f1e7',
-    shadowColor: '#080218',
-    shadowOpacity: 0.55,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 8,
+    backgroundColor: '#f7f0e4',
+    shadowColor: '#000000',
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 10,
   },
-  printNegative: { position: 'absolute', backgroundColor: 'rgba(214,120,52,0.6)' },
+  veil: { position: 'absolute', backgroundColor: 'rgba(247,240,228,0.35)' },
+  layer: { position: 'absolute' },
+  dim: { position: 'absolute', backgroundColor: '#000000' },
+  flash: { position: 'absolute', backgroundColor: '#fff4e4' },
   summary: {
     position: 'absolute',
     left: 0,
@@ -563,6 +654,8 @@ const S = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
   },
+  // The eyebrow takes the candlelight; the rest stays the event page's own.
+  eyebrow: { color: '#f3c9a4' },
   title: {
     color: colours.textPrimary,
     fontFamily: fontFamilies.display,

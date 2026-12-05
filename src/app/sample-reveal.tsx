@@ -1,32 +1,39 @@
+import { useMemo } from 'react';
 import { useRouter } from 'expo-router';
 
-import { ShimmerButton } from '@/components/ui/shimmer-button';
-import { SAMPLE_CELEBRATION_ID } from '@/features/celebrations/sample-event';
-import { FilmControls } from '@/features/onboarding/camera-intro';
-import { FilmScreen } from '@/features/onboarding/film-screen';
+import { useEventCountdown } from '@/features/celebrations/event-countdown';
+import { ScrapbookPage } from '@/features/celebrations/reveal/event-wrap-up';
+import {
+  SAMPLE_CELEBRATION_ID,
+  SAMPLE_DISPLAYED_PHOTO_COUNT,
+  SAMPLE_EVENT,
+  SAMPLE_GUESTS_JOINED,
+  SAMPLE_PHOTOS,
+} from '@/features/celebrations/sample-event';
 
 /**
- * The wrap-up a host sees when their event finishes, played for the sample
- * album: the roll runs out, the film develops, and the prints settle over the
- * event's title and stat strip. Then into the album itself, which for the
- * example has no summary modal of its own.
- *
- * Rendered by tools/camera-intro (`?film=wrap&app`). Times are seconds of film.
+ * The sample album's wrap-up: the scrapbook page a host sees when their own
+ * event finishes, laid out with the example wedding, then into its album
+ * (which for the example has no summary modal of its own).
  */
-const WRAP_FILM = require('../../assets/video/wrap-reveal.mp4');
-const LOOP_START = 9.6;
-const CONTROLS_AT = 8.95;
-
 export default function SampleRevealScreen() {
   const router = useRouter();
+  const countdown = useEventCountdown(SAMPLE_EVENT.endsAt);
+  const thumbnails = useMemo(() => SAMPLE_PHOTOS.slice(0, 9).map((photo) => photo.source), []);
+  const leave = () => (router.canGoBack() ? router.back() : router.replace('/home'));
+
   return (
-    <FilmScreen source={WRAP_FILM} loopStart={LOOP_START} controlsAt={CONTROLS_AT}>
-      <FilmControls>
-        <ShimmerButton
-          label="Open the album"
-          onPress={() => router.replace(`/celebration/${SAMPLE_CELEBRATION_ID}`)}
-        />
-      </FilmControls>
-    </FilmScreen>
+    <ScrapbookPage
+      visible
+      state="revealed"
+      eventName={SAMPLE_EVENT.title}
+      photoCount={SAMPLE_DISPLAYED_PHOTO_COUNT}
+      joinedCount={SAMPLE_GUESTS_JOINED}
+      countdown={countdown}
+      countdownLabel=""
+      thumbnails={thumbnails}
+      onDismiss={leave}
+      onViewPhotos={() => router.replace(`/celebration/${SAMPLE_CELEBRATION_ID}`)}
+    />
   );
 }
