@@ -98,6 +98,17 @@ export function galleryThumbCentre(
   };
 }
 
+/**
+ * Where the film counter's centre sits in an unscaled bottom plate this wide,
+ * from the plate's top-left: for something that frames or zooms in on it.
+ */
+export function filmCounterCentre(plateWidth: number) {
+  return {
+    x: plateWidth - GUTTER - COUNTER_OUTER_WIDTH / 2,
+    y: BOTTOM_TOP_PADDING + BOTTOM_ROW / 2,
+  };
+}
+
 export const VIEWFINDER_MARGIN = 12;
 export const VIEWFINDER_RADIUS = 26;
 
@@ -362,6 +373,8 @@ export interface CameraBottomPlateProps {
   filmPosition: SharedValue<number>;
   /** A quiet line under the shutter: how to use it, or a mode choice. */
   hint?: ReactNode;
+  /** No haptics from the counter: for a picture of the camera, not the camera. */
+  quiet?: boolean;
 }
 
 export function CameraBottomPlate({
@@ -374,6 +387,7 @@ export function CameraBottomPlate({
   holdCounter,
   filmPosition,
   hint,
+  quiet = false,
 }: CameraBottomPlateProps) {
   const inInset = hintFitsInInset(bottomInset);
   const plateHeight = bottomPlateHeight(bottomInset, scale);
@@ -403,7 +417,13 @@ export function CameraBottomPlate({
         </SettleIn>
 
         <Well diameter={COUNTER_OUTER_WIDTH} height={COUNTER_OUTER_HEIGHT} radius={18 + WELL_MARGIN}>
-          <FilmCounter value={counter} hold={holdCounter} position={filmPosition} style={S.counter} />
+          <FilmCounter
+            value={counter}
+            hold={holdCounter}
+            position={filmPosition}
+            haptics={!quiet}
+            style={S.counter}
+          />
         </Well>
       </View>
 

@@ -51,6 +51,11 @@ export interface FilmCounterProps {
   position?: SharedValue<number>;
   /** Delay before the opening wind, so it lands after the screen arrives. */
   openingDelayMs?: number;
+  /**
+   * False keeps the wind silent: for a picture of the camera (the creation
+   * preview) whose own control already gives the feedback.
+   */
+  haptics?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -90,6 +95,7 @@ export function FilmCounter({
   hold = false,
   position: externalPosition,
   openingDelayMs = 260,
+  haptics = true,
   style,
 }: FilmCounterProps) {
   const motion = useMotion();
@@ -110,10 +116,12 @@ export function FilmCounter({
     const now = Date.now();
     if (now - lastTickAt.current < TICK_INTERVAL_MS) return;
     lastTickAt.current = now;
-    cameraHaptics.tick();
-  }, []);
+    if (haptics) cameraHaptics.tick();
+  }, [haptics]);
 
-  const settle = useCallback(() => cameraHaptics.settle(), []);
+  const settle = useCallback(() => {
+    if (haptics) cameraHaptics.settle();
+  }, [haptics]);
 
   useAnimatedReaction(
     () => Math.round(position.get()),
