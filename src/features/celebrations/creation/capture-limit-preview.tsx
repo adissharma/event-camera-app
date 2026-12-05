@@ -2,7 +2,6 @@ import { useCallback } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from 'expo-router';
-import { ColorMatrix, type Matrix as NativeMatrix } from '@/features/media/color-matrix';
 import Animated, {
   cancelAnimation,
   useAnimatedStyle,
@@ -11,19 +10,15 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { colours, easing, layout, spacing, useMotion } from '@/design';
+import { colours, easing, useMotion } from '@/design';
 import { FALLBACK_COVER } from '@/features/celebrations/cover-source';
-import { TREATMENT_VISUALS } from '@/features/media/photo-treatment';
 import {
-  ViewfinderBottomControls,
-  ViewfinderCameraRollPlusIcon,
-  ViewfinderZoomPill,
-} from '@/features/media/viewfinder-chrome';
-import {
-  ViewfinderShotCounter,
-  VIEWFINDER_PILL_HEIGHT,
-  VIEWFINDER_PILL_INSET,
-} from '@/features/media/viewfinder-shot-counter';
+  CameraBottomPlate,
+  VIEWFINDER_MARGIN,
+  VIEWFINDER_RADIUS,
+  filmCounterCentre,
+} from '@/features/media/disposable-camera/camera-body';
+import { surface } from '@/features/media/disposable-camera/materials';
 
 export interface CaptureLimitPreviewProps {
   limit: number | null | undefined;
@@ -39,25 +34,35 @@ export interface CaptureLimitPreviewProps {
  */
 const STATIC_PREVIEW_SOURCE = FALLBACK_COVER;
 
-const ZOOM_OPTIONS = [
-  { label: '0.5', value: 'wide' },
-  { label: '1x', value: 'standard' },
-  { label: '2.5', value: 'telephoto' },
-] as const;
+const ZOOM_LEVELS = [{ label: '0.5' }, { label: '1x' }, { label: '2' }] as const;
 
-const COUNTER_FOCUS_ORIGIN_X = VIEWFINDER_PILL_INSET + VIEWFINDER_PILL_HEIGHT / 2;
-const COUNTER_FOCUS_ORIGIN_Y = 78;
 /**
- * How far the viewfinder drifts toward the shots-remaining counter.
- *
- * A gentle push, not a close-up: at 2.55 the counter filled the frame and the
- * preview stopped reading as a camera at all. The translations are the scale's
- * partners — they keep the counter in shot as the layer grows, so changing one
- * without the other slides the subject out of frame.
+ * The camera is drawn at a phone's width, as guests see it, then scaled into
+ * the preview's frame: the foot of the viewfinder, and under it the bottom
+ * plate with its zoom wheel, gallery, shutter and the film counter.
  */
-const COUNTER_FOCUS_SCALE = 1.7;
-const COUNTER_FOCUS_TRANSLATE_X = 33;
-const COUNTER_FOCUS_TRANSLATE_Y = 11;
+const CAMERA_WIDTH = 390;
+const FRAME_WIDTH = 340;
+const FRAME_HEIGHT = 231;
+const FIT = FRAME_WIDTH / CAMERA_WIDTH;
+/** How much of the viewfinder shows above the plate. */
+const VIEWFINDER_SLICE = 92;
+
+/** The counter, in the camera's own (unscaled) coordinates. */
+const COUNTER = (() => {
+  const centre = filmCounterCentre(CAMERA_WIDTH);
+  return { x: centre.x, y: VIEWFINDER_SLICE + centre.y };
+})();
+
+/**
+ * The push in to the counter: closer than a glance, short of filling the
+ * frame, so it still reads as a camera. The counter is drawn toward the
+ * middle of the frame as it grows, the translation's share of the way given
+ * here, in the camera's own pixels.
+ */
+const COUNTER_FOCUS_SCALE = 1.35;
+const COUNTER_FOCUS_TRANSLATE_X = (CAMERA_WIDTH / 2 - COUNTER.x) * 0.35;
+const COUNTER_FOCUS_TRANSLATE_Y = (FRAME_HEIGHT / FIT / 2 - COUNTER.y) * 0.6;
 
 /**
  * Three seconds, well past any motion token.
@@ -68,10 +73,14 @@ const COUNTER_FOCUS_TRANSLATE_Y = 11;
  */
 const COUNTER_FOCUS_DURATION_MS = 3000;
 
-/** A cropped, inert slice of the guest camera's lower viewfinder. */
+/**
+ * An inert slice of the guest camera: the bottom plate under the foot of the
+ * viewfinder, pushing in slowly to the film counter, which winds to the
+ * number of shots each guest will have as the host chooses it.
+ */
 export function CaptureLimitPreview({ limit }: CaptureLimitPreviewProps) {
-  const previewSource = STATIC_PREVIEW_SOURCE;
   const motion = useMotion();
+  const filmPosition = useSharedValue(0);
   const focusProgress = useSharedValue(0);
   const delayMs = motion.reduceMotion ? 0 : 360;
   const focusDuration = motion.reduceMotion
@@ -111,50 +120,45 @@ export function CaptureLimitPreview({ limit }: CaptureLimitPreviewProps) {
       style={S.frame}
       accessibilityLabel="Guest camera capture-limit preview"
     >
-      <Animated.View style={[S.zoomLayer, focusStyle]}>
-        <View style={S.viewfinder}>
-          <ColorMatrix
-            matrix={TREATMENT_VISUALS.black_and_white.colorMatrix as unknown as NativeMatrix}
-            style={S.absoluteFill}
-          >
-            <Image source={previewSource} style={S.viewfinderImage} resizeMode="cover" />
-          </ColorMatrix>
+      {/* A picture of the camera: nothing in it takes a touch. */}
+      <View style={S.fit} pointerEvents="none">
+        <Animated.View style={[S.camera, focusStyle]}>
           <LinearGradient
-            colors={['rgba(0,0,0,0.08)', 'rgba(0,0,0,0.45)']}
+            colors={[surface.body, surface.body, '#170a1b']}
+            locations={[0, 0.55, 1]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
             style={StyleSheet.absoluteFill}
-            pointerEvents="none"
           />
 
-          {limit !== undefined ? (
-            <ViewfinderShotCounter
-              value={limit === null ? '∞' : limit}
-              animateChanges={limit !== null}
-              haptics={false}
-              rollFrom={0}
-              rollDelayMs={0}
+          <View style={S.viewfinder}>
+            <Image source={STATIC_PREVIEW_SOURCE} style={S.viewfinderImage} resizeMode="cover" />
+            <LinearGradient
+              colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.35)']}
+              style={StyleSheet.absoluteFill}
             />
-          ) : null}
-
-          <View style={S.zoomPill}>
-            <ViewfinderZoomPill options={ZOOM_OPTIONS} activeLabel="1x" />
           </View>
 
-          <View style={S.cameraRollTag}>
-            <ViewfinderCameraRollPlusIcon size={20} />
-          </View>
-        </View>
-
-        <View style={S.bottomPanel}>
-          <ViewfinderBottomControls
-            flashMode="off"
-            gallerySource={previewSource}
-            monochromeGalleryPreview
-            interactive={false}
+          <CameraBottomPlate
+            bottomInset={0}
+            scale={1}
+            zoom={{ levels: ZOOM_LEVELS, activeIndex: 1, onSelect: () => {} }}
+            gallery={{ uri: null, onPress: () => {} }}
+            shutter={{
+              onTap: () => {},
+              glyph: 'plus',
+              recording: false,
+              disabled: false,
+              accessibilityLabel: 'Shutter',
+            }}
+            counter={limit === undefined ? null : limit === null ? '∞' : limit}
+            holdCounter={false}
+            filmPosition={filmPosition}
+            quiet
           />
-        </View>
+        </Animated.View>
+      </View>
 
-        <View style={S.lowerEdge} pointerEvents="none" />
-      </Animated.View>
       <LinearGradient
         colors={[colours.background, 'rgba(11,11,12,0.72)', 'rgba(11,11,12,0)']}
         locations={[0, 0.36, 1]}
@@ -176,16 +180,43 @@ export function CaptureLimitPreview({ limit }: CaptureLimitPreviewProps) {
 const S = StyleSheet.create({
   frame: {
     width: '100%',
-    maxWidth: 340,
-    height: 231,
+    maxWidth: FRAME_WIDTH,
+    height: FRAME_HEIGHT,
     borderBottomLeftRadius: 48,
     borderBottomRightRadius: 48,
     overflow: 'hidden',
+    backgroundColor: surface.body,
+    alignItems: 'center',
+  },
+  // The phone-width camera, scaled to fit the frame from its top centre.
+  fit: {
+    width: CAMERA_WIDTH,
+    height: FRAME_HEIGHT / FIT,
+    transform: [{ scale: FIT }],
+    transformOrigin: 'top',
+  },
+  camera: {
+    width: CAMERA_WIDTH,
+    height: FRAME_HEIGHT / FIT,
+    overflow: 'hidden',
+    transformOrigin: `${COUNTER.x}px ${COUNTER.y}px`,
+  },
+  viewfinder: {
+    height: VIEWFINDER_SLICE,
+    marginHorizontal: VIEWFINDER_MARGIN,
+    borderBottomLeftRadius: VIEWFINDER_RADIUS,
+    borderBottomRightRadius: VIEWFINDER_RADIUS,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderTopWidth: 0,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    overflow: 'hidden',
     backgroundColor: '#000000',
   },
-  zoomLayer: {
-    flex: 1,
-    transformOrigin: `${COUNTER_FOCUS_ORIGIN_X}px ${COUNTER_FOCUS_ORIGIN_Y}px`,
+  viewfinderImage: {
+    width: '100%',
+    height: VIEWFINDER_SLICE * 3,
+    position: 'absolute',
+    bottom: 0,
   },
   topFade: {
     position: 'absolute',
@@ -202,52 +233,5 @@ const S = StyleSheet.create({
     left: 0,
     height: 54,
     zIndex: 50,
-  },
-  lowerEdge: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    borderWidth: 0,
-    borderBottomLeftRadius: 48,
-    borderBottomRightRadius: 48,
-    zIndex: 40,
-  },
-  viewfinder: { flex: 1, position: 'relative', backgroundColor: '#000000' },
-  absoluteFill: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-  },
-  viewfinderImage: {
-    width: '100%',
-    height: '100%',
-  },
-  zoomPill: {
-    position: 'absolute',
-    bottom: VIEWFINDER_PILL_INSET,
-    alignSelf: 'center',
-  },
-  cameraRollTag: {
-    position: 'absolute',
-    right: VIEWFINDER_PILL_INSET,
-    bottom: VIEWFINDER_PILL_INSET,
-    width: VIEWFINDER_PILL_HEIGHT,
-    height: VIEWFINDER_PILL_HEIGHT,
-    borderRadius: VIEWFINDER_PILL_HEIGHT / 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(11,11,12,0.65)',
-  },
-  bottomPanel: {
-    height: 115,
-    paddingHorizontal: layout.gutter,
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.lg,
-    justifyContent: 'center',
-    backgroundColor: '#141417',
   },
 });
