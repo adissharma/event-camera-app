@@ -141,7 +141,7 @@ export default function GuestRevealStep() {
       headingMinLines={2}
       scrollable={false}
     >
-      <View style={{ flex: 1, justifyContent: 'center', gap: spacing.xl }}>
+      <View style={{ flexGrow: 1, justifyContent: 'center', gap: spacing.xl }}>
         <View style={{ gap: spacing.md }}>
           {/*
             With guests never seeing the gallery there is nothing to preview,

@@ -28,7 +28,7 @@ export default function TreatmentStep() {
       {/* The same block the reveal steps use — collage, then the control —
           so three consecutive steps put the photographs in one place and the
           choice beneath them rather than rearranging the screen each time. */}
-      <View style={{ flex: 1, justifyContent: 'center', gap: spacing.xl }}>
+      <View style={{ flexGrow: 1, justifyContent: 'center', gap: spacing.xl }}>
         {/*
           The reveal steps put a summary line under their collage, and its
           slot is reserved whether or not there is anything in it. Centring

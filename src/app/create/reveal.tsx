@@ -341,7 +341,7 @@ export default function RevealStep() {
       {/* Collage and control as one block, centred in the space between the
           heading and the CTA — they are a single thought, and spreading them
           to the edges made them read as two unrelated things. */}
-      <View style={{ flex: 1, justifyContent: 'center', gap: spacing.xl }}>
+      <View style={{ flexGrow: 1, justifyContent: 'center', gap: spacing.xl }}>
         <View style={{ gap: spacing.md }}>
           <RevealPreview locked={hostReveal.mode !== 'instant'} />
 

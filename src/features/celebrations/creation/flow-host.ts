@@ -45,3 +45,22 @@ export function useStepWidth(): number {
   const { width } = useWindowDimensions();
   return useContext(CreationFlowHostContext)?.width ?? width;
 }
+
+/**
+ * Below this window height a step is on a short phone: an iPhone SE, or a
+ * larger phone with the keyboard up. Every 6.1" and larger iPhone is above it,
+ * so their layouts are untouched.
+ */
+const SHORT_STEP_HEIGHT = 740;
+
+/**
+ * True when a step has to economise on height: smaller headings, tighter gaps
+ * and visuals sized from the height as well as the width.
+ *
+ * Never true under a host, which lays steps out in a page of its own.
+ */
+export function useShortStep(): boolean {
+  const { height } = useWindowDimensions();
+  const host = useContext(CreationFlowHostContext);
+  return !host?.width && height < SHORT_STEP_HEIGHT;
+}

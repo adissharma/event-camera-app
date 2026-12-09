@@ -87,7 +87,7 @@ export function ThemeCarousel({
   // pixel of height.
   const PHONE_SHRINK = 0.78;
   const heightDerivedWidth = rowHeight > 0 ? Math.floor((rowHeight / DEVICE_RATIO) * PHONE_SHRINK) : 0;
-  const cardWidth = Math.max(140, Math.min(heightDerivedWidth || 200, Math.round(width * 0.62)));
+  const cardWidth = Math.max(110, Math.min(heightDerivedWidth || 200, Math.round(width * 0.62)));
   // The dots below already signal that more themes exist, so the next card only
   // needs a gentle peek. A small offset keeps the phone optically centred
   // without letting the neighbour pull it as far left as the old layout did.
