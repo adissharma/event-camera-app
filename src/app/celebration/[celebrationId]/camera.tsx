@@ -2732,7 +2732,7 @@ export default function CameraScreen() {
               }
         }
         shutter={{
-          glyph: isGuestbookCapture ? 'record' : 'plus',
+          glyph: isGuestbookCapture ? 'record' : 'camera',
           onTap: () => void handleCapture(),
           onHoldStart: canHoldForVideo ? beginHoldRecording : undefined,
           onHoldEnd: endHoldRecording,

@@ -45,6 +45,8 @@ const CAMERA_WIDTH = 390;
 const FRAME_WIDTH = 340;
 const FRAME_HEIGHT = 231;
 const FIT = FRAME_WIDTH / CAMERA_WIDTH;
+/** Where the camera is shrunk to fit the frame from: its top centre. */
+const FIT_ORIGIN = { x: CAMERA_WIDTH / 2, y: 0 };
 /** How much of the viewfinder shows above the plate. */
 const VIEWFINDER_SLICE = 92;
 
@@ -105,13 +107,21 @@ export function CaptureLimitPreview({ limit }: CaptureLimitPreviewProps) {
     }, [delayMs, focusDuration, focusProgress]),
   );
 
-  const focusStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateX: focusTranslateX * focusProgress.get() },
-      { translateY: focusTranslateY * focusProgress.get() },
-      { scale: 1 + (focusScale - 1) * focusProgress.get() },
-    ],
-  }));
+  // One transform does both jobs: fitting the phone-width camera into the
+  // frame (a shrink about its top centre) and the push in to the counter
+  // (about the counter). Nesting them as two scaled views made iOS draw the
+  // whole camera at low resolution, which the push then blew up into pixels.
+  const focusStyle = useAnimatedStyle(() => {
+    const p = focusProgress.get();
+    const push = 1 + (focusScale - 1) * p;
+    // fit(push(x)) about the counter: fit about the top centre, applied after
+    // the push and its translation, folded into a single scale and shift.
+    const shiftX = FIT_ORIGIN.x + FIT * (COUNTER.x + focusTranslateX * p - FIT_ORIGIN.x) - COUNTER.x;
+    const shiftY = FIT_ORIGIN.y + FIT * (COUNTER.y + focusTranslateY * p - FIT_ORIGIN.y) - COUNTER.y;
+    return {
+      transform: [{ translateX: shiftX }, { translateY: shiftY }, { scale: FIT * push }],
+    };
+  });
 
   return (
     <Animated.View
@@ -146,7 +156,7 @@ export function CaptureLimitPreview({ limit }: CaptureLimitPreviewProps) {
             gallery={{ uri: null, onPress: () => {} }}
             shutter={{
               onTap: () => {},
-              glyph: 'plus',
+              glyph: 'camera',
               recording: false,
               disabled: false,
               accessibilityLabel: 'Shutter',
@@ -188,12 +198,11 @@ const S = StyleSheet.create({
     backgroundColor: surface.body,
     alignItems: 'center',
   },
-  // The phone-width camera, scaled to fit the frame from its top centre.
+  // The phone-width camera's box, centred on the frame. Its shrink to fit
+  // lives in the camera's own animated transform (see `focusStyle`).
   fit: {
     width: CAMERA_WIDTH,
     height: FRAME_HEIGHT / FIT,
-    transform: [{ scale: FIT }],
-    transformOrigin: 'top',
   },
   camera: {
     width: CAMERA_WIDTH,
