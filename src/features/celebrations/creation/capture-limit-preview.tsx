@@ -40,8 +40,12 @@ const ZOOM_LEVELS = [{ label: '0.5' }, { label: '1x' }, { label: '2' }] as const
  * The camera is drawn at a phone's width, as guests see it, then scaled into
  * the preview's frame: the foot of the viewfinder, and under it the bottom
  * plate with its zoom wheel, gallery, shutter and the film counter.
+ *
+ * A large phone's width, so the camera starts well under its own size and the
+ * push in to the counter can end at exactly its own size (see
+ * `COUNTER_FOCUS_SCALE`).
  */
-const CAMERA_WIDTH = 390;
+const CAMERA_WIDTH = 440;
 const FRAME_WIDTH = 340;
 const FRAME_HEIGHT = 231;
 const FIT = FRAME_WIDTH / CAMERA_WIDTH;
@@ -57,12 +61,15 @@ const COUNTER = (() => {
 })();
 
 /**
- * The push in to the counter: closer than a glance, short of filling the
- * frame, so it still reads as a camera. The counter is drawn toward the
- * middle of the frame as it grows, the translation's share of the way given
- * here, in the camera's own pixels.
+ * The push in to the counter ends with the camera at exactly its own size,
+ * never past it. iOS does not redraw a view while a transform animates it:
+ * it stretches what was last drawn, so any frame of the push larger than the
+ * camera's own size shows pixels until the motion stops. Shrunk, it stays
+ * sharp all the way. The counter is drawn toward the middle of the frame as
+ * it grows, the translation's share of the way given here, in the camera's
+ * own pixels.
  */
-const COUNTER_FOCUS_SCALE = 1.35;
+const COUNTER_FOCUS_SCALE = 1 / FIT;
 const COUNTER_FOCUS_TRANSLATE_X = (CAMERA_WIDTH / 2 - COUNTER.x) * 0.35;
 const COUNTER_FOCUS_TRANSLATE_Y = (FRAME_HEIGHT / FIT / 2 - COUNTER.y) * 0.6;
 
