@@ -51,6 +51,7 @@ function RootNavigator() {
       */}
       <Stack.Screen name="index" options={{ title: 'Stills - Events Camera App' }} />
       {/* The sample album's wrap-up film: faded in, like the intro it follows. */}
+      <Stack.Screen name="intro" options={{ animation: 'fade', title: 'Stills' }} />
       <Stack.Screen name="sample-reveal" options={{ animation: 'fade', title: 'Sample album — Stills' }} />
       <Stack.Screen
         name="privacy"

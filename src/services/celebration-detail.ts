@@ -19,6 +19,7 @@ import {
   isSampleCelebrationId,
   sampleCapturedAt,
 } from '@/features/celebrations/sample-event';
+import { DEMO, DEMO_MODE } from '@/features/demo/demo-mode';
 
 export interface EventMetrics {
   /** Guests who have joined. Not page views — a joined guest session. */
@@ -232,8 +233,9 @@ function sampleCelebrationDetail(): CelebrationDetail {
       name: 'Main event',
       status: 'closed',
       ends_at: SAMPLE_EVENT.endsAt,
-      reveal_mode: 'instant',
-      reveal_at: null,
+      // Demo mode can hide the photos behind a reveal that never arrives.
+      reveal_mode: DEMO_MODE && DEMO.sample.revealInMinutes !== null ? 'scheduled' : 'instant',
+      reveal_at: DEMO_MODE && DEMO.sample.revealInMinutes !== null ? SAMPLE_EVENT.revealAt : null,
       gallery_visibility: 'all_guests',
     } as unknown as EventSessionRow,
     metrics: {
