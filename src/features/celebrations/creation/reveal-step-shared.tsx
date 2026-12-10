@@ -113,7 +113,7 @@ export function RevealPreview({
                   source={imgSrc}
                   style={[StyleSheet.absoluteFill, { width: '100%', height: '100%' }]}
                   resizeMode="cover"
-                  blurRadius={locked ? 20 : 0}
+                  blurRadius={locked ? 8 : 0}
                 />
               )}
 
