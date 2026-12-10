@@ -31,9 +31,9 @@ export const CAST = ['girlDog', 'auntie', 'guestVoice', 'hug', 'easelCrowd', 'ay
 export const LATE = ['easelQr', 'morning'];
 
 export const FIGURES: FigureDef[] = [
-  { id: 'girlDog', frames: ['girl-dog'], x: 470, y: 1360, h: 280 },
-  { id: 'auntie', frames: ['shooter-auntie'], x: 770, y: 1415, h: 470, lens: [0.7, 0.28] },
-  { id: 'guestVoice', frames: ['guest-voice'], x: 1010, y: 1405, h: 480 },
+  { id: 'girlDog', frames: ['girl-dog'], x: 470, y: 1220, h: 280 },
+  { id: 'auntie', frames: ['shooter-auntie'], x: 770, y: 1220, h: 470, lens: [0.7, 0.28] },
+  { id: 'guestVoice', frames: ['guest-voice'], x: 1010, y: 1220, h: 480 },
   { id: 'hug', frames: ['hug'], x: 1255, y: 1300, h: 450 },
   { id: 'easelCrowd', frames: ['easel-crowd'], x: 1755, y: 1265, h: 520 },
   { id: 'easelQr', frames: ['easel-sign'], x: 1765, y: 1260, h: 540 },

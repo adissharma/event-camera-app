@@ -78,11 +78,55 @@ function CreateEvent({ small, big }: { small?: boolean; big?: boolean }) {
   );
 }
 
+/** How fast the guests waddle on, in world px a second, and how long one left-right waddle takes. */
+const WALK_SPEED = 1150;
+const WADDLE = 0.6;
+/** Gap between one guest setting off and the next, so they come on single file. */
+const WALK_GAP = 0.28;
+
+/**
+ * Each guest waddles on from the nearer side of the terrace. Whoever has furthest to go
+ * leads, so the line never has to walk through someone who's already found their spot.
+ */
+const WALKS = (() => {
+  const walks: Record<string, { dx: number; steps: number; delay: number }> = {};
+  for (const side of ['left', 'right'] as const) {
+    const cast = FIGURES.filter((f) => !LATE.includes(f.id) && (f.x < WORLD.w / 2) === (side === 'left'));
+    const far = cast
+      .map((f) => {
+        const w = figureSize(f).w;
+        return { id: f.id, dx: side === 'left' ? -(f.x + w / 2) : WORLD.w - f.x + w / 2 };
+      })
+      .sort((a, b) => Math.abs(b.dx) - Math.abs(a.dx));
+    far.forEach((f, n) => {
+      walks[f.id] = { dx: Math.round(f.dx), steps: Math.max(2, Math.round(Math.abs(f.dx) / WALK_SPEED / WADDLE)), delay: n * WALK_GAP };
+    });
+  }
+  return walks;
+})();
+
+/** The slide each guest takes you to from the landing page: their part in the story. */
+const GUEST_SLIDES: Record<string, 's2' | 's3' | 's4' | 's5' | 's6' | 's7'> = {
+  ayla: 's2',
+  easelCrowd: 's3',
+  girlDog: 's4',
+  auntie: 's4',
+  hug: 's4',
+  singalong: 's4',
+  dad: 's4',
+  dareCrew: 's5',
+  guestVoice: 's6',
+  cake: 's7',
+};
+
 function Figure({ id, order }: { id: string; order: number }) {
   const def = figure(id);
   const size = figureSize(def);
+  const walk = WALKS[id];
+  const walkStyle: Record<string, string | number> = walk ? { '--dx': `${walk.dx}px`, '--steps': walk.steps, '--walk': `${(walk.steps * WADDLE).toFixed(2)}s`, '--delay': `${walk.delay.toFixed(2)}s` } : {};
   return (
-    <div className="fig intro-person" data-el={`fig:${id}`} style={{ width: size.w, height: size.h, '--i': order } as CSSProperties}>
+    <div className="fig intro-person" data-el={`fig:${id}`} data-slide={GUEST_SLIDES[id]} data-dancer={def.flip ? '' : undefined} style={{ width: size.w, height: size.h, '--i': order, ...walkStyle } as CSSProperties}>
+      {GUEST_SLIDES[id] && <span className="fig-tag">{CHAPTERS[GUEST_SLIDES[id]].label} →</span>}
       {def.frames.map((frame, i) => (
         <div
           key={frame}
@@ -173,6 +217,36 @@ function Prints() {
   );
 }
 
+/** The ribbon's line, which is also the hero's bottom edge (the mask in story.css follows it). */
+const RIBBON_PATH = 'M-60 150C240 176 560 172 860 140S1280 96 1520 100';
+
+/** What the ribbon across the foot of the hero says, round and round. */
+const RIBBON = `${CTA.scroll} ✦ Guests join with one scan ✦ A seating chart on every phone ✦ Photo challenges ✦ A guestbook you can hear ✦ One roll each, revealed in the morning ✦ `;
+
+/**
+ * A ribbon swept across the foot of the hero, its words running along it: the cue that there's
+ * more below. It unfurls from the left as the hero settles, and moves with the page when scrolled.
+ */
+function Ribbon() {
+  const path = RIBBON_PATH;
+  return (
+    <svg className="ribbon" viewBox="0 0 1440 190" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+      <defs>
+        <path id="ribbon-path" d={path} />
+      </defs>
+      {/* Below the line is the next section already, over anything of the hero that hangs lower (the phone). */}
+      <path className="ribbon-floor" d={`${path}V190H-60Z`} />
+      <path className="ribbon-band" d={path} pathLength={1} />
+      <text className="ribbon-text" dy="8">
+        <textPath href="#ribbon-path">
+          {RIBBON.repeat(3)}
+          <animate attributeName="startOffset" from="0" to={`-${RIBBON.length * 11.2}`} dur="40s" repeatCount="indefinite" />
+        </textPath>
+      </text>
+    </svg>
+  );
+}
+
 function Chapter({ name, heading, big, poster, children }: {
   name: keyof typeof CHAPTERS;
   heading: 'h1' | 'h2';
@@ -219,6 +293,11 @@ export function StoryMarkup() {
           <div className="stage" data-el="stage">
             <div className="stage-in">
               <div className="vis-probe art" data-el="visProbe" />
+              {/* Past the hero the story sits in a card, with its neighbours peeking in at the sides. */}
+              <div className="ghost" data-el="ghostPrev" aria-hidden="true" />
+              <div className="ghost" data-el="ghostNext" aria-hidden="true" />
+              <div className="ghost" data-el="ghostOut" aria-hidden="true" />
+              <div className="card" data-el="card">
               <World />
               <div className="layer art dim-layer" data-el="dim" aria-hidden="true" />
               <div className="layer art copy-shade" data-el="copyShade" aria-hidden="true" />
@@ -280,12 +359,9 @@ export function StoryMarkup() {
               </Chapter>
 
               <i className="hint-band" data-el="hintBand" aria-hidden="true" />
-              <button type="button" className="scroll-hint" data-el="hint">
-                <span className="hint-text hint-scroll">{CTA.scroll}</span>
-                <span className="hint-text hint-swipe">{CTA.swipe}</span>
-                <span className="hint-arrow">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg>
-                </span>
+              </div>
+              <button type="button" className="scroll-hint" data-el="hint" aria-label={CTA.scroll}>
+                <Ribbon />
               </button>
               <button type="button" className="keep-going" data-el="keepGoing">
                 <span data-el="keepGoingText" />

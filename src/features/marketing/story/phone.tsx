@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 
+import { counterFaces, rib, RIBS } from './film-counter';
 import { ASSET, DARES, DEMO_EVENT, GALLERY, GALLERY_BY, USE_CASES, blurredPrint, blurredRaw, print, raw } from './content';
 
 /**
@@ -33,20 +34,11 @@ const Sparkle = () => (
 const Close = ({ size = 14 }: { size?: number }) => (
   <svg viewBox="0 0 24 24" width={size} height={size} {...stroke}><path d="M6 6l12 12M18 6L6 18" /></svg>
 );
-const Chevron = () => (
-  <svg viewBox="0 0 24 24" width="18" height="18" {...stroke}><path d="M6 9l6 6 6-6" /></svg>
-);
-const Flash = () => (
-  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" /></svg>
-);
 const Flip = () => (
   <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l.73-.73" /></svg>
 );
 const GuestbookIcon = () => (
   <svg viewBox="0 0 24 24" width="24" height="24" {...stroke}><path d="M6 3h11a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6zM6 3a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2M9 8h6M9 12h6" /></svg>
-);
-const Qr = () => (
-  <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinejoin="round"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1" /><rect x="14" y="3.5" width="6.5" height="6.5" rx="1" /><rect x="3.5" y="14" width="6.5" height="6.5" rx="1" /><path d="M14 14h3v3h-3zM20.5 14v.1M17 20.5h3.5V17" /></svg>
 );
 const Grid = () => (
   <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M4 4h4.6v4.6H4zM9.7 4h4.6v4.6H9.7zM15.4 4H20v4.6h-4.6zM4 9.7h4.6v4.6H4zM9.7 9.7h4.6v4.6H9.7zM15.4 9.7H20v4.6h-4.6zM4 15.4h4.6V20H4zM9.7 15.4h4.6V20H9.7zM15.4 15.4H20V20h-4.6z" /></svg>
@@ -291,43 +283,131 @@ function TableSheet() {
   );
 }
 
+/** The disposable camera's glyphs, from `camera-body.tsx`, `shutter-button.tsx` and `gallery-thumb.tsx`. */
+const CamFlip = () => (
+  <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="#fff" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M4.5 10a7.6 7.6 0 0 1 13.8-3.4M19 3.2v4h-4M19.5 14a7.6 7.6 0 0 1-13.8 3.4M5 20.8v-4h4" />
+    <path d="M12 9.2a2.8 2.8 0 1 1 0 5.6 2.8 2.8 0 0 1 0-5.6z" fill="#fff" stroke="none" />
+  </svg>
+);
+const CamFlashOff = () => (
+  <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="#fff" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M13.5 2.5L5 13.6h6.2L10.3 21.5 19 10.3h-6.2l.7-7.8z" strokeWidth="1.8" />
+    <path d="M4 4l16 16" strokeWidth="2" />
+  </svg>
+);
+const CamShutter = () => (
+  <svg viewBox="0 0 48 48" width="56" height="56" fill="none" stroke="#fff" strokeWidth="3.6" strokeLinejoin="round">
+    <path d="M10 14h4.6l3-4.4A3 3 0 0 1 20.1 8.3h7.8a3 3 0 0 1 2.5 1.3l3 4.4H38a5 5 0 0 1 5 5v16.4a5 5 0 0 1-5 5H10a5 5 0 0 1-5-5V19a5 5 0 0 1 5-5z" />
+    <circle cx="24" cy="26.8" r="7.4" />
+  </svg>
+);
+const CamGallery = () => (
+  <svg viewBox="0 0 24 24" width="24" height="24" fill="none" strokeWidth="1.8">
+    <rect x="6.5" y="3" width="14.5" height="14.5" rx="3" stroke="rgba(255,255,255,.55)" />
+    <rect x="3" y="6.5" width="14.5" height="14.5" rx="3" fill="#2a2a2e" stroke="#fff" />
+  </svg>
+);
+
+/**
+ * The app's disposable camera (`camera.tsx`, built from `disposable-camera/`), at an
+ * iPhone's insets: the top plate with flip, flash, the event's name and the wind
+ * wheel; the viewfinder; and the bottom plate with the zoom wheel, the gallery, the
+ * shutter and the film counter. `hooks` gives the Disposable scene its handles on
+ * the parts it animates; any other camera only names its shutter and flash.
+ */
+function DisposableCamera({
+  hooks = false,
+  shutter,
+  flash,
+  thumbs,
+  children,
+}: {
+  hooks?: boolean;
+  shutter: string;
+  flash: string;
+  thumbs?: ReactNode;
+  children: ReactNode;
+}) {
+  const el = (name: string) => (hooks ? name : undefined);
+  const faces = counterFaces(DEMO_EVENT.shots);
+  return (
+    <>
+      <div className="dc-top" data-el={el('camHead')}>
+        <div className="dc-side">
+          <span className="dc-well"><span className="dc-key"><CamFlip /></span></span>
+          <span className="dc-well"><span className="dc-key"><CamFlashOff /></span></span>
+        </div>
+        <div className="dc-title">
+          <b>{DEMO_EVENT.title}</b>
+          <i />
+        </div>
+        <div className="dc-spinner">
+          <span>
+            {Array.from({ length: RIBS }, (_, i) => {
+              const look = rib(i, DEMO_EVENT.shots);
+              return <i key={i} data-group={el('camRib')} style={{ transform: look.transform, opacity: look.opacity }} />;
+            })}
+          </span>
+        </div>
+      </div>
+      <div className="dc-vf" data-el={el('camVf')}>
+        {children}
+        <div className="dc-grid" />
+        <div className="cam-flash" data-el={flash} />
+      </div>
+      <div className="dc-bottom">
+        <div className="dc-left" data-el={el('camZoom')}>
+          <span className="dc-well dc-zoom"><span><b>1</b>×</span></span>
+          <span className="dc-well">
+            <span className="dc-thumb">
+              <CamGallery />
+              {thumbs}
+            </span>
+          </span>
+        </div>
+        <div className="dc-seat" data-el={el('camBar')}>
+          <i className="dc-ext" />
+          <span className="dc-face" data-el={shutter}><CamShutter /></span>
+        </div>
+        <div className="dc-count" data-el={el('camCount')}>
+          <span className="dc-window">
+            {faces.map((face, i) => (
+              <b key={i} data-group={el('camFace')} style={{ transform: face.transform, opacity: face.opacity }}>{face.label}</b>
+            ))}
+            <svg className="dc-marks" viewBox="0 0 60 140" aria-hidden="true">
+              <path d="M3 66.5L7.5 70 3 73.5zM57 66.5L52.5 70 57 73.5z" fill="rgba(255,255,255,.5)" />
+            </svg>
+            <i className="dc-bubble" />
+          </span>
+        </div>
+      </div>
+      <p className="dc-hint" data-el={el('camRail')}>Hold for video</p>
+    </>
+  );
+}
+
 function CameraScreen() {
   return (
-    <div className="scr scr-cam" data-el="screen:camera">
-      <div className="cam-head" data-el="camHead">
-        <span className="cam-btn"><Chevron /></span>
-        <span className="cam-title">
-          <b>{DEMO_EVENT.title}</b>
-          <small>{DEMO_EVENT.timeLeft} left</small>
-        </span>
-        <span className="cam-sp" />
-      </div>
-      <div className="cam-vf">
+    <div className="scr scr-dc" data-el="screen:camera">
+      <DisposableCamera
+        hooks
+        shutter="shutter"
+        flash="camFlash"
+        thumbs={
+          <>
+            <img data-src={print('p06', true)} alt="" data-el="thumb1" />
+            <img data-src={print('p07', true)} alt="" data-el="thumb2" />
+            <img data-src={print('p03', true)} alt="" data-el="thumb3" />
+          </>
+        }
+      >
         <img data-src={raw('p06')} alt="" data-el="vf1" />
         <img data-src={raw('p03')} alt="" data-el="vf3" />
         {/* The capture-limit step's look: monochrome, darkened, so the number leads. */}
         <img className="cam-mono" data-src={`${ASSET}/photo/raw-p03-l.webp`} data-kind="print" alt="" data-el="vfMono" />
         <div className="cam-fade" data-el="camFade" />
-        <div className="cam-flash" data-el="camFlash" />
-        <div className="cam-zoom" data-el="camZoom"><span>0.5</span><span className="on">1x</span><span>2.5</span></div>
-        {/* The real remaining-shots pill, from `viewfinder-shot-counter.tsx`. */}
-        <div className="cam-count" data-el="camCount"><span data-el="camCountN">{DEMO_EVENT.shots}</span></div>
-      </div>
-      <div className="cam-rail" data-el="camRail">
-        <i />
-        <span>PHOTO</span><span>VIDEO</span>
-      </div>
-      <div className="cam-bar" data-el="camBar">
-        <span className="cam-c"><Flash /></span>
-        <span className="cam-c"><Flip /></span>
-        <span className="cam-sh"><i data-el="shutter" /></span>
-        <span className="cam-c"><Qr /></span>
-        <span className="cam-th">
-          <img data-src={print('p06', true)} alt="" data-el="thumb1" />
-          <img data-src={print('p07', true)} alt="" data-el="thumb2" />
-          <img data-src={print('p03', true)} alt="" data-el="thumb3" />
-        </span>
-      </div>
+      </DisposableCamera>
     </div>
   );
 }
@@ -493,20 +573,11 @@ function DareScreen() {
         <div className="dare-bars">{DARES.map((d, i) => <i key={d.label}><b data-group="dareBar" data-i={i} /></i>)}</div>
         <span className="dare-x"><Close size={20} /></span>
       </div>
+      {/* A challenge opens the same camera, with the event's name on it. */}
       <div className="dare-cam" data-el="dareCam">
-        <div className="cam-head">
-          <span className="cam-btn"><Chevron /></span>
-          <span className="cam-title">
-            {DARES.map((dare) => <b key={dare.label} data-group="dareCamTitle">{dare.label}</b>)}
-            <small>Challenge</small>
-          </span>
-          <span className="cam-sp" />
-        </div>
-        <div className="cam-vf">
+        <DisposableCamera shutter="dareShutter" flash="dareFlash">
           {DARES.map((dare) => <img key={dare.label} data-src={raw(dare.photo)} alt="" data-group="dareShot" />)}
-          <div className="cam-flash" data-el="dareFlash" />
-        </div>
-        <div className="cam-bar cam-bar-solo"><span className="cam-sh"><i data-el="dareShutter" /></span></div>
+        </DisposableCamera>
       </div>
     </div>
   );

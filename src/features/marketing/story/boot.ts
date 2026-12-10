@@ -26,10 +26,6 @@ const CAROUSEL_ON_PHONES = true;
 const GUESTS_START = 0.7;
 /** How far into the story the chevrons appear: once the hero has scrolled away. */
 const CHEVRONS_FROM = 0.35;
-/** Back to the hero: how long the slide's words fall away before the scene turns over beneath the veil. */
-const HERO_SWAP_MS = 160;
-/** How long a slide's words and phone take to drop away before the hero comes back. */
-const STORY_LEAVES_MS = 240;
 /** How far a finger travels sideways before it counts as a swipe across. */
 const SWIPE_ACROSS = 24;
 /** Another scroll while a slide is playing hurries it along. */
@@ -167,8 +163,8 @@ export function bootStory(root: HTMLElement): () => void {
   let ucLanded = false;
   let overPhone = false;
   function ucTick() {
-    if (!root.classList.contains('in-phone')) return;
-    // The first event gets a full turn once the phone's landed.
+    // The wedding holds until its guests have all waddled on, then gets a full turn of its own.
+    if (!root.classList.contains('in-phone') || !root.classList.contains('people-settled')) return;
     const allowed = noButtons.matches || !reducedMotion.matches;
     // Never on to a scene that hasn't arrived yet, or it would pop in half way through.
     const next = ucLayers[0][(ucShown + 1) % ucTabs.length];
@@ -196,8 +192,12 @@ export function bootStory(root: HTMLElement): () => void {
       setOverPhone(false);
       return;
     }
+    // The parties hold while the mouse is moving, and carry on a full turn after it stops.
+    restartUcClock();
     const r = els.phone.getBoundingClientRect();
-    setOverPhone(e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom);
+    // Resting on a guest holds the party too, so their label doesn't vanish under the pointer.
+    const onGuest = !!(e.target as Element | null)?.closest?.('.world-front .fig[data-slide]');
+    setOverPhone(onGuest || (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom));
   };
   const onPointerLeave = () => setOverPhone(false);
 
@@ -248,12 +248,14 @@ export function bootStory(root: HTMLElement): () => void {
     lastLightKey = '';
     story?.tl.dispose();
     story = buildStory(els, group, layout);
-    track.style.setProperty('--track', `${story.T * unitPx() + layout.h}px`);
+    track.style.setProperty('--track', `${story.T * unitPx() + layout.h + heroRoom()}px`);
     root.dataset.labels = JSON.stringify(story.labels);
     root.dataset.unit = String(UNIT_VH * layout.h);
     root.dataset.stills = JSON.stringify(story.stills);
     placeSettings();
     placeClose();
+    placeGhosts();
+    syncPage();
     // Safari can go on showing the phone's old screen after a rebuild, until something repaints it.
     clearTimeout(repaintTimer);
     repaintTimer = setTimeout(() => {
@@ -354,9 +356,12 @@ export function bootStory(root: HTMLElement): () => void {
   function apply(t: number) {
     if (carousel) {
       // The chevrons belong to the story, from the moment the hero has gone; there's no going back from its first slide.
-      root.classList.toggle('in-carousel', t >= CHEVRONS_FROM);
+      // A card from the moment the page starts scrolling away from the hero.
+      root.classList.toggle('in-carousel', t >= CHEVRONS_FROM || heroPage !== null);
       root.classList.toggle('carousel-first', t <= story.stops[1] + 0.05);
     }
+    // The guests bob only on the landing page, and settle as soon as the story moves on.
+    root.classList.toggle('past-hero', t > 0.05);
     story.tl.render(t);
     root.dataset.t = t.toFixed(2);
     const { cam } = story;
@@ -382,8 +387,188 @@ export function bootStory(root: HTMLElement): () => void {
     for (const [name, at] of Object.entries(story.labels)) if (t >= at - 0.2) active = name;
     if (active !== chapter) {
       chapter = active;
+      if (!root.classList.contains('sliding')) placeGhosts();
       nav.forEach((b) => b.setAttribute('aria-current', String(b.dataset.chapter === active)));
     }
+  }
+
+  // ---- Experiment: the story as cards. Past the hero the stage is a card, the slides either
+  // side peek in as their stills, and each slide change slides the cards along.
+  const poster = (name: string | undefined) => (name ? `url(/story/poster/${name}.webp)` : '');
+  const chapterNames = () => Object.entries(story.labels).sort((a, b) => a[1] - b[1]).map(([name]) => name);
+  /** One card's width and the gap, in px: how far a slide change moves the cards. */
+  const cardStep = () => {
+    const scale = parseFloat(getComputedStyle(root).getPropertyValue('--card')) || 0.84;
+    const gap = parseFloat(getComputedStyle(root).getPropertyValue('--gap')) || 28;
+    return layout.w * scale + gap;
+  };
+  function placeGhosts() {
+    if (!carousel) return;
+    const names = chapterNames();
+    const i = names.indexOf(chapter);
+    const step = cardStep();
+    // Nothing to the left of the first slide: back from there is up, to the hero.
+    els.ghostPrev.style.backgroundImage = i > 1 ? poster(names[i - 1]) : '';
+    els.ghostNext.style.backgroundImage = poster(names[i + 1]);
+    els.ghostPrev.style.translate = `${-step}px 0`;
+    els.ghostNext.style.translate = `${step}px 0`;
+  }
+  let slideTimer = 0;
+  /**
+   * The hero scrolls away like the top of a page, with the scroll itself: a copy of it, as it
+   * stood, moves up while the story's card comes up under it, already on its first slide. Once
+   * the card is all the way up it locks in, nudges left to show the story goes sideways, and plays.
+   */
+  let heroPage: HTMLElement | null = null;
+  let pendingTo: number | null = null;
+  let guestChapter: string | null = null;
+  /** Set while going back a slide, which moves the card itself. */
+  let backing = false;
+  function heroSheet() {
+    const page = document.createElement('div');
+    page.className = 'hero-page';
+    page.setAttribute('aria-hidden', 'true');
+    let sheet: HTMLElement;
+    if ((play ? playhead : current) <= 0.02) {
+      sheet = els.card.cloneNode(true) as HTMLElement;
+      sheet.removeAttribute('data-el');
+      sheet.querySelectorAll('[data-el],[data-group]').forEach((el) => {
+        el.removeAttribute('data-el');
+        el.removeAttribute('data-group');
+      });
+      const liveCanvases = els.card.querySelectorAll('canvas');
+      sheet.querySelectorAll('canvas').forEach((copy, i) => {
+        const live = liveCanvases[i];
+        copy.width = live.width;
+        copy.height = live.height;
+        copy.getContext('2d')?.drawImage(live, 0, 0);
+      });
+    } else {
+      // The story's already moved on (a chapter button, say): the hero's still stands in for it.
+      sheet = document.createElement('div');
+      sheet.className = 'card';
+      sheet.style.background = `${poster('s1')} center / cover no-repeat`;
+    }
+    sheet.classList.add('hero-sheet');
+    // The hero's illustration carries on below the fold, its floor hanging into the gap in a wave.
+    const hang = document.createElement('div');
+    hang.className = 'hero-hang';
+    hang.append(sheet);
+    // The ribbon across the hero's foot goes up with it.
+    const ribbon = els.hint.cloneNode(true) as HTMLElement;
+    ribbon.removeAttribute('data-el');
+    ribbon.classList.add('ribbon-copy');
+    ribbon.style.top = `${layout.h - els.hint.offsetHeight}px`;
+    page.append(hang, ribbon);
+    els.card.after(page);
+    return page;
+  }
+  function syncPage() {
+    if (!carousel || !story) return;
+    const h = layout.h;
+    const stop = pageTop(0);
+    // Set again once they're back up above it, so a link on its way down isn't stopped half way.
+    if (window.scrollY < stop - 1 && window.scrollY < lastPageY) barrier = true;
+    // Only on the way down, from above: coming back up from the FAQs (or loaded down there), nothing stops.
+    const fromAbove = lastPageY <= stop;
+    lastPageY = window.scrollY;
+    if (barrier && fromAbove && window.scrollY >= stop - 1) {
+      if (window.scrollY > stop) window.scrollTo({ top: stop, behavior: 'instant' });
+      // Arriving on the card: the page holds still for a moment, which ends any momentum (Safari's and
+      // a trackpad's carry on through a scrollTo); the next scroll after that goes on.
+      document.documentElement.classList.add('scroll-held');
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => document.documentElement.classList.remove('scroll-held'), SCROLL_HOLD);
+    }
+    const p = Math.max(0, Math.min(1, (window.scrollY - heroTop()) / h));
+    if (p > 0 && !heroPage) {
+      const atHero = (play ? playhead : current) <= 0.02;
+      heroPage = heroSheet();
+      if (atHero && !play) {
+        // The story is the wedding's, picked up where it was left, or from its first slide.
+        showUseCase(0);
+        // Back on from a later slide, it waits there; from the first, the first starts over.
+        const from = paused && paused.t > story.stops[1] + 0.02 ? paused : null;
+        paused = null;
+        const t = from ? from.t : story.firstFrame;
+        playhead = t;
+        current = t;
+        carouselT = t;
+        dirty = true;
+        pendingTo = from ? from.to : story.stops[1];
+      }
+      kick();
+    } else if (p === 0 && heroPage) {
+      heroPage.remove();
+      heroPage = null;
+      paused = { t: play ? playhead : current, to: play && play.dir > 0 ? play.to : pendingTo };
+      play = null;
+      pendingTo = null;
+      hidePrompt();
+      playhead = 0;
+      current = 0;
+      carouselT = 0;
+      dirty = true;
+      showUseCase(0);
+      restartUcClock();
+      kick();
+    }
+    root.classList.toggle('paging', heroPage !== null && p < 1);
+    if (heroPage) {
+      heroPage.style.translate = `0 ${(-p * h).toFixed(1)}px`;
+      heroPage.style.visibility = p >= 1 ? 'hidden' : '';
+      els.card.style.translate = `0 ${((1 - p) * h).toFixed(1)}px`;
+      root.style.setProperty('--page-y', `${((1 - p) * h).toFixed(1)}px`);
+    } else {
+      els.card.style.translate = '';
+      root.style.removeProperty('--page-y');
+    }
+    // Only the card in place plays: scrolled away from it, up or down, the slide holds where it is.
+    const atStory = p >= 1 && window.scrollY <= pageTop(0) + 2;
+    root.classList.toggle('held', !atStory && p > 0);
+    if (!atStory && play) {
+      if (play.dir > 0) pendingTo = play.to;
+      current = playhead;
+      carouselT = playhead;
+      play = null;
+      dirty = true;
+    }
+    if (atStory && guestChapter) {
+      // A guest clicked on the landing page: once the card is in place, it moves on to their slide.
+      const name = guestChapter;
+      guestChapter = null;
+      pendingTo = null;
+      cardMove(current, story.labels[name] + SECTION_LANDS, 1, true);
+      goToChapter(name);
+    } else if (atStory && pendingTo !== null && !play) {
+      const to = pendingTo;
+      pendingTo = null;
+      playTo(to, paceTo(to, 1, current), 1);
+    }
+  }
+
+  function cardMove(from: number, to: number, dir: 1 | -1, fromStart = false) {
+    const inStory = (t: number) => t >= story.stops[1] - 0.05;
+    if ((!fromStart && !inStory(from)) || !inStory(to) || Math.abs(to - from) < 0.02) return;
+    // Only a change of slide moves the card: within one (arriving on it from the hero, say) it stays put.
+    const slideOf = (t: number) => chapterNames().filter((n) => story.labels[n] <= t + 0.001).pop();
+    if (slideOf(from) === slideOf(to - 0.01)) return;
+    const step = cardStep() * dir;
+    const SLIDE = 620;
+    const ease = 'cubic-bezier(.3, .65, .2, 1)';
+    // The slide that's leaving goes as its still; the live card brings the next one in, already playing.
+    els.ghostOut.style.backgroundImage = poster(chapter);
+    els.ghostOut.classList.add('on');
+    root.classList.add('sliding');
+    els.ghostOut.animate({ translate: ['0 0', `${-step}px 0`] }, { duration: SLIDE, easing: ease, fill: 'forwards' });
+    els.card.animate({ translate: [`${step}px 0`, '0 0'] }, { duration: SLIDE, easing: ease });
+    clearTimeout(slideTimer);
+    slideTimer = window.setTimeout(() => {
+      els.ghostOut.classList.remove('on');
+      els.ghostOut.getAnimations().forEach((a) => a.cancel());
+      root.classList.remove('sliding');
+      placeGhosts();
+    }, SLIDE);
   }
 
   /** Runs on every scroll as well, because the clock stops once the story has finished. */
@@ -401,6 +586,7 @@ export function bootStory(root: HTMLElement): () => void {
       chromeColour = chrome;
       document.documentElement.style.background = chrome;
       els.stage.style.background = chrome;
+      root.style.setProperty('--page-bg', chrome);
       document.querySelector('meta[name="theme-color"]')?.setAttribute('content', chrome);
       // Safari 26 ignores theme-color and colours its bars from fixed elements at the edges.
       els.edgeTop = renewEdge(els.edgeTop, chrome);
@@ -495,6 +681,7 @@ export function bootStory(root: HTMLElement): () => void {
     }
     syncPlain();
     syncChrome();
+    syncPage();
     kick();
   };
 
@@ -526,11 +713,61 @@ export function bootStory(root: HTMLElement): () => void {
 
   /**
    * The opening, one layer at a time: sky and logo are there from the first paint,
-   * then the venue rises, then the phone, then the words, then the people, clouds and sun, then the scroll prompt.
+   * then the venue rises, then the phone, then the words, clouds and sun, then the scroll prompt,
+   * and last of all the guests waddle on.
    * Each step waits for its art, so a slow connection never slides up nothing, but
    * the words come early: they're what a visitor is waiting for.
    */
   let introStopped = false;
+
+  /** The guests who walk on: the two who only turn up later in the story stay put. */
+  const walkers = () => Array.from(root.querySelectorAll<HTMLElement>('.intro-person')).filter((el) => el.style.getPropertyValue('--dx'));
+  /** Resolves once every guest has reached their spot, or a little after they should have, whichever's first. */
+  const arrived = () => {
+    const cast = walkers();
+    const planned = Math.max(0, ...cast.map((el) => (parseFloat(el.style.getPropertyValue('--delay')) || 0) + (parseFloat(el.style.getPropertyValue('--walk')) || 0)));
+    const each = cast.map(
+      (el) =>
+        new Promise<void>((resolve) => {
+          const done = (e: TransitionEvent) => {
+            if (e.target !== el || e.propertyName !== 'translate') return;
+            el.removeEventListener('transitionend', done);
+            resolve();
+          };
+          el.addEventListener('transitionend', done);
+        }),
+    );
+    return Promise.race([Promise.all(each), wait(planned * 1000 + 1500)]);
+  };
+
+  /**
+   * Once they're all in, one guest at a time has a little jiggle, never the same one twice running,
+   * and only while the landing page is showing.
+   */
+  let jiggleTimer: ReturnType<typeof setTimeout> | undefined;
+  function startJiggles() {
+    if (reducedMotion.matches || jiggleTimer) return;
+    const cast = walkers();
+    let last: HTMLElement | undefined;
+    let turn = 0;
+    const next = () => {
+      turn = 0;
+      if (!root.classList.contains('past-hero') && !document.hidden) {
+        const pool = cast.filter((el) => el !== last);
+        const who = pool[Math.floor(Math.random() * pool.length)];
+        if (who) {
+          last = who;
+          // The dancer's turn is a few beats of dancing, longer than a jiggle; nobody else starts till he's done.
+          turn = who.hasAttribute('data-dancer') ? 2700 : 1150;
+          who.classList.add('jiggle');
+          setTimeout(() => who.classList.remove('jiggle'), turn);
+        }
+      }
+      jiggleTimer = setTimeout(next, Math.max(1500 + Math.random() * 900, turn + 300));
+    };
+    jiggleTimer = setTimeout(next, 600);
+  }
+
   async function playIntro({ venue, people, screens }: ReturnType<typeof loadImages>) {
     const step = (name: string) => {
       if (!introStopped) root.classList.add(name);
@@ -538,7 +775,8 @@ export function bootStory(root: HTMLElement): () => void {
     if (current > 0.05) {
       // Reloaded partway down the page: nothing to introduce.
       root.classList.add('intro-skip');
-      for (const name of ['in-venue', 'in-people', 'in-sky', 'in-copy', 'in-phone', 'in-hint']) step(name);
+      for (const name of ['in-venue', 'in-people', 'people-settled', 'in-sky', 'in-copy', 'in-phone', 'in-hint']) step(name);
+      startJiggles();
       return;
     }
     // On a very slow connection the words don't wait for the venue either.
@@ -549,20 +787,27 @@ export function bootStory(root: HTMLElement): () => void {
     step('in-phone');
     await wait(500);
     step('in-copy');
-    await Promise.all([Promise.race([people, wait(2500)]), wait(500)]);
-    step('in-people');
     const clouds = els.clouds as unknown as HTMLImageElement;
-    await Promise.all([Promise.race([clouds.decode().catch(() => {}), wait(1500)]), wait(800)]);
+    await Promise.all([Promise.race([clouds.decode().catch(() => {}), wait(1500)]), wait(500)]);
     step('in-sky');
-    // Last of all, the invitation to carry on.
     await wait(HINT_AFTER_SKY);
     step('in-hint');
+    // Last of all, the guests waddle on to the terrace.
+    await Promise.all([Promise.race([people, wait(2500)]), wait(400)]);
+    const landed = arrived();
+    step('in-people');
+    await landed;
+    step('people-settled');
+    startJiggles();
     // Everything's in place. If they still haven't scrolled, show them it moves.
     await wait(1200);
     if (!introStopped && window.scrollY <= 4) els.stage.classList.add('nudging');
   }
 
-  const pageTop = (t: number) => track.getBoundingClientRect().top + window.scrollY + t * unitPx();
+  /** In the carousel the hero is a page of its own above the story: this much scroll to leave it. */
+  const heroRoom = () => (carousel ? layout.h : 0);
+  const heroTop = () => track.getBoundingClientRect().top + window.scrollY;
+  const pageTop = (t: number) => heroTop() + heroRoom() + t * unitPx();
   const scrollToTime = (t: number) => {
     play = null;
     carouselT = t;
@@ -594,6 +839,7 @@ export function bootStory(root: HTMLElement): () => void {
   };
 
   const playTo = (to: number, rate: number, dir: 1 | -1, then?: () => void) => {
+    if (carousel && !backing) cardMove(play ? playhead : current, to, dir);
     hidePrompt();
     // A phone hides the terrace behind the other parties only while the hero's up.
     if (carousel) root.classList.remove('uc-plain');
@@ -620,14 +866,8 @@ export function bootStory(root: HTMLElement): () => void {
   /** Whether the story should answer a scroll this way, rather than the page. */
   function storyTakes(dir: 1 | -1) {
     if (reducedMotion.matches) return false;
-    if (carousel) {
-      // Up and down only move between the hero and the carousel; anything else is the page's.
-      if (window.scrollY > pageTop(0) + 2) return false;
-      // Down is the page's as soon as the hero has gone, even while Guests join is still playing.
-      if (play) return dir < 0 || playhead < CHEVRONS_FROM;
-      const t = target();
-      return dir > 0 ? t < story.stops[1] - 0.02 : t > 0.02;
-    }
+    // In the carousel, up and down are the page's own scroll.
+    if (carousel) return false;
     if (play) return true;
     const pastEnd = window.scrollY - pageTop(story.T);
     if (pastEnd > (dir < 0 ? layout.h * NEAR_END_VH : 2)) return false;
@@ -636,6 +876,18 @@ export function bootStory(root: HTMLElement): () => void {
   }
 
   let lastWheel = 0;
+  /**
+   * Coming down the page, the scroll always stops with the story's card in place, however hard the
+   * flick and whatever moved it: only a new scroll from there goes on to the FAQs.
+   */
+  let barrier = true;
+  let lastPageY = window.scrollY;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  /** How long the page holds still on arriving at the card. */
+  const SCROLL_HOLD = 650;
+  const releaseBarrier = () => {
+    if (window.scrollY >= pageTop(0) - 1) barrier = false;
+  };
   let wheelDir = 0;
   let wheelTrough = 0;
   let lastFired = 0;
@@ -666,6 +918,13 @@ export function bootStory(root: HTMLElement): () => void {
     wheelDir = dir;
     // The rest of a scroll the story has taken stays the story's, so a flick out of the hero
     // doesn't carry on past Guests join into the FAQs.
+    if (carousel) {
+      // Coming down onto the story, the scroll stops with the card in place; another scroll goes on to the FAQs.
+      // A fresh scroll down from the card itself (not the tail of the one that brought it here) goes on.
+      if (fresh && dir > 0) releaseBarrier();
+      if (barrier && dir > 0 && Math.abs(window.scrollY - pageTop(0)) <= 1) e.preventDefault();
+      return;
+    }
     if (fresh) wheelTaken = storyTakes(dir);
     if (!wheelTaken) return;
     e.preventDefault();
@@ -679,6 +938,7 @@ export function bootStory(root: HTMLElement): () => void {
   let touch: { x: number; y: number; used: boolean; page: boolean } | null = null;
   const onTouchStart = (e: TouchEvent) => {
     hidePrompt();
+    releaseBarrier();
     touch = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, used: false, page: false } : null;
   };
   const onTouchMove = (e: TouchEvent) => {
@@ -714,58 +974,12 @@ export function bootStory(root: HTMLElement): () => void {
       upDown(dir);
     }
   };
-  /**
-   * Back to the hero from the story, straight away: the hero's words and phone come down into place
-   * over the terrace. The stage itself never moves, so there's never an empty screen between the two.
-   */
-  let leaveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Back to the hero from the story: the page scrolls back up to it. */
   /** Where the story was paused for a visit to the hero, and the stop it was playing on to, if any. */
   let paused: { t: number; to: number | null } | null = null;
   function toHero() {
-    paused = { t: play ? playhead : current, to: play && play.dir > 0 ? play.to : null };
-    play = null;
     hidePrompt();
-    clearTimeout(leaveTimer);
-    // The slide's words and phone start falling away at once; under a soft veil the terrace
-    // becomes the hero's, and its words and phone come down into place.
-    root.classList.remove('story-leave', 'hero-leave', 'story-return', 'hero-return');
-    void root.offsetWidth;
-    root.classList.add('story-leave');
-    leaveTimer = setTimeout(() => {
-      playhead = 0;
-      current = 0;
-      carouselT = 0;
-      dirty = true;
-      // The hero always opens on the wedding, whichever party it was showing before.
-      showUseCase(0);
-      restartUcClock();
-      root.classList.remove('story-leave');
-      void root.offsetWidth;
-      root.classList.add('hero-return');
-      kick();
-    }, HERO_SWAP_MS);
-  }
-  /** Back into the story exactly where it was paused: the hero goes up and away, the story rises back in and carries on. */
-  function resumeStory(from: { t: number; to: number | null }) {
-    hidePrompt();
-    root.classList.remove('hero-return', 'story-return');
-    root.classList.add('hero-leave');
-    clearTimeout(leaveTimer);
-    leaveTimer = setTimeout(() => {
-      playhead = from.t;
-      current = from.t;
-      carouselT = from.t;
-      dirty = true;
-      root.classList.remove('hero-leave');
-      void root.offsetWidth;
-      root.classList.add('story-return');
-      if (from.to !== null) playTo(from.to, paceTo(from.to, 1, from.t), 1);
-      else {
-        const stop = story.stops.findIndex((t) => Math.abs(t - from.t) < 0.02);
-        if (stop > 0) schedulePrompt(stop);
-      }
-      kick();
-    }, STORY_LEAVES_MS);
+    window.scrollTo({ top: heroTop(), behavior: 'smooth' });
   }
   /**
    * Up and down in the carousel move between the hero and the story as two places. Up from anywhere
@@ -785,13 +999,7 @@ export function bootStory(root: HTMLElement): () => void {
     enterCarousel();
   }
   function enterCarousel() {
-    if ((play ? playhead : current) > 0.02) return;
-    // The story is the wedding's: whichever party the hero was showing, its terrace comes back.
-    showUseCase(0);
-    const from = paused;
-    paused = null;
-    if (from && from.t > story.stops[1] * 0.2) resumeStory(from);
-    else scrollGesture(1);
+    window.scrollTo({ top: pageTop(0), behavior: 'smooth' });
   }
   /**
    * Back a slide, as smoothly as forward: the previous slide plays again from its start, rather
@@ -806,6 +1014,9 @@ export function bootStory(root: HTMLElement): () => void {
       return;
     }
     const start = previous === 1 ? GUESTS_START : story.stops[previous - 1];
+    // Going back, the card moves the other way: the slide that's showing leaves to the right.
+    if (carousel) cardMove(from, story.stops[previous], -1, true);
+    backing = true;
     play = null;
     playhead = start;
     current = start;
@@ -813,6 +1024,7 @@ export function bootStory(root: HTMLElement): () => void {
     dirty = true;
     const to = story.stops[previous];
     playTo(to, paceTo(to, 1, start), 1);
+    backing = false;
   }
   /** Across, in the carousel: on to the next slide or back to the last, and past the end to the FAQs. */
   function across(dir: 1 | -1) {
@@ -840,6 +1052,7 @@ export function bootStory(root: HTMLElement): () => void {
       }
     }
     if (dir > 0 && !play && from >= story.T - 0.02) {
+      barrier = false;
       document.getElementById('faqs')?.scrollIntoView({ behavior: 'smooth' });
       return;
     }
@@ -848,6 +1061,7 @@ export function bootStory(root: HTMLElement): () => void {
 
   const SCROLL_KEYS: Record<string, 1 | -1> = { ArrowDown: 1, PageDown: 1, ArrowUp: -1, PageUp: -1 };
   const onKey = (e: KeyboardEvent) => {
+    releaseBarrier();
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (carousel && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && window.scrollY <= pageTop(0) + 2) {
       e.preventDefault();
@@ -863,8 +1077,7 @@ export function bootStory(root: HTMLElement): () => void {
     if (!e.repeat) upDown(dir);
   };
 
-  const onChapter = (e: Event) => {
-    const name = (e.currentTarget as HTMLElement).dataset.chapter!;
+  function goToChapter(name: string) {
     if (name === 's1') {
       scrollToTime(0);
       return;
@@ -879,8 +1092,28 @@ export function bootStory(root: HTMLElement): () => void {
     current = lands;
     const to = story.stops.find((t) => t > lands)!;
     playTo(to, paceTo(to, 1, lands), 1);
-  };
+  }
+  const onChapter = (e: Event) => goToChapter((e.currentTarget as HTMLElement).dataset.chapter!);
   nav.forEach((b) => b.addEventListener('click', onChapter));
+
+  // On the landing page each guest is a way into their part of the story.
+  const guests = Array.from(root.querySelectorAll<HTMLElement>('.world-front .fig[data-slide]'));
+  const onGuest = (e: Event) => {
+    if (root.classList.contains('past-hero') || root.classList.contains('uc-away')) return;
+    const name = (e.currentTarget as HTMLElement).dataset.slide!;
+    // From the landing page, the page scrolls down to the card first, then the card moves to their slide.
+    if (carousel && window.scrollY < pageTop(0) - 2 && name !== 's2') {
+      guestChapter = name;
+      enterCarousel();
+      return;
+    }
+    if (carousel && window.scrollY < pageTop(0) - 2) {
+      enterCarousel();
+      return;
+    }
+    goToChapter(name);
+  };
+  guests.forEach((g) => g.addEventListener('click', onGuest));
 
   // A keyboard user tabbing back to the hero's button should see it.
   const heroCtas = els.heroCta.querySelectorAll('a, button');
@@ -929,6 +1162,17 @@ export function bootStory(root: HTMLElement): () => void {
   window.addEventListener('touchstart', onTouchStart, { passive: true });
   window.addEventListener('touchmove', onTouchMove, { passive: false });
   window.addEventListener('keydown', onKey);
+  // The ribbon's words loop by exactly one run of them, measured once the type is in.
+  document.fonts.ready.then(() => {
+    const words = root.querySelector<SVGTextContentElement>('.ribbon-text');
+    const run = root.querySelector('.ribbon animate');
+    if (words && run) run.setAttribute('to', String(-words.getComputedTextLength() / 3));
+  });
+  // A link to somewhere further down the page goes straight there, past the stop at the card.
+  const onAnchor = (e: MouseEvent) => {
+    if ((e.target as Element | null)?.closest?.('a[href^="#"]')) barrier = false;
+  };
+  document.addEventListener('click', onAnchor, true);
   kick();
 
   return () => {
@@ -939,7 +1183,7 @@ export function bootStory(root: HTMLElement): () => void {
     clearTimeout(resizeTimer);
     clearTimeout(repaintTimer);
     clearTimeout(railTimer);
-    clearTimeout(leaveTimer);
+    clearTimeout(jiggleTimer);
     hidePrompt();
     window.removeEventListener('scroll', onScroll);
     window.removeEventListener('resize', onResize);
@@ -949,7 +1193,9 @@ export function bootStory(root: HTMLElement): () => void {
     window.removeEventListener('touchstart', onTouchStart);
     window.removeEventListener('touchmove', onTouchMove);
     window.removeEventListener('keydown', onKey);
+    document.removeEventListener('click', onAnchor, true);
     nav.forEach((b) => b.removeEventListener('click', onChapter));
+    guests.forEach((g) => g.removeEventListener('click', onGuest));
     heroCtas.forEach((a) => a.removeEventListener('focus', onHeroFocus));
     els.hint.removeEventListener('click', onHint);
     els.keepGoing.removeEventListener('click', onKeepGoing);
