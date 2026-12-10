@@ -11,10 +11,12 @@ import {
 } from '@/features/celebrations/creation/gallery-preview-assets';
 import { LinearGradient } from 'expo-linear-gradient';
 
-import { useStepWidth } from './flow-host';
+import { useShortStep, useStepWidth } from './flow-host';
 
 const PREVIEW_MAX_WIDTH = 340;
 const PREVIEW_GAP = 6;
+const SHORT_PREVIEW_MAX_WIDTH = 270;
+const SHORT_SECOND_ROW_PEEK = 44;
 /**
  * How much of the second row sits below the fold.
  *
@@ -34,10 +36,27 @@ const PREVIEW_AUTHORS = ['James', 'Sophia', 'Liam', 'Olivia'] as const;
  * height follows the screen width.
  */
 export function useRevealPreviewHeight(): number {
+  return useRevealPreviewSize().height;
+}
+
+/**
+ * The collage's width and tile size.
+ *
+ * From the width, and on a short phone from the height too: its three steps
+ * each put a heading above it and a control below, and at full width an
+ * iPhone SE has no room left for the control.
+ */
+function useRevealPreviewSize() {
   const screenWidth = useStepWidth();
-  const previewWidth = Math.min(PREVIEW_MAX_WIDTH, screenWidth - layout.gutter * 2);
+  const short = useShortStep();
+  const previewWidth = Math.min(
+    short ? SHORT_PREVIEW_MAX_WIDTH : PREVIEW_MAX_WIDTH,
+    screenWidth - layout.gutter * 2,
+  );
   const cellWidth = (previewWidth - PREVIEW_GAP) / 2;
-  return cellWidth * 1.25 + PREVIEW_GAP + SECOND_ROW_PEEK;
+  const cellHeight = cellWidth * 1.25;
+  const peek = short ? SHORT_SECOND_ROW_PEEK : SECOND_ROW_PEEK;
+  return { previewWidth, cellWidth, cellHeight, peek, height: cellHeight + PREVIEW_GAP + peek };
 }
 
 export function RevealPreview({
@@ -54,10 +73,7 @@ export function RevealPreview({
    */
   treatment?: SupportedPhotoTreatment;
 }) {
-  const screenWidth = useStepWidth();
-  const previewWidth = Math.min(PREVIEW_MAX_WIDTH, screenWidth - layout.gutter * 2);
-  const cellWidth = (previewWidth - PREVIEW_GAP) / 2;
-  const cellHeight = cellWidth * 1.25;
+  const { previewWidth, cellWidth, cellHeight, peek } = useRevealPreviewSize();
 
   // Locked wins: while photos are being withheld the collage is monochrome
   // whatever look was chosen, because that state is about the photos being
@@ -78,7 +94,7 @@ export function RevealPreview({
           styles.galleryPreview,
           {
             width: previewWidth,
-            height: cellHeight + PREVIEW_GAP + SECOND_ROW_PEEK,
+            height: cellHeight + PREVIEW_GAP + peek,
           },
         ]}
       >
@@ -140,7 +156,7 @@ export function RevealPreview({
           pointerEvents="none"
           colors={['rgba(11,11,12,0)', colours.background, colours.background]}
           locations={[0, 0.55, 1]}
-          style={styles.bottomFade}
+          style={[styles.bottomFade, { height: peek + spacing.xl + FADE_EDGE_OVERDRAW }]}
         />
       </View>
     </View>

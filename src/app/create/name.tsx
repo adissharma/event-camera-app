@@ -54,7 +54,7 @@ export default function NameStep() {
       headingAlign="center"
       scrollable={false}
     >
-      <View style={{ flex: 1, justifyContent: 'center', gap: spacing.lg }}>
+      <View style={{ flexGrow: 1, justifyContent: 'center', gap: spacing.lg }}>
         <TextField
           ref={inputRef}
           placeholder={copy.create.namePlaceholder}

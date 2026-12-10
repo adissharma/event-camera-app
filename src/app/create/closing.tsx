@@ -85,6 +85,7 @@ export default function ClosingStep() {
       heading={copy.create.closingHeading}
       headingAlign="center"
       scrollable={false}
+      scrollOnOverflow={false}
       editNextHref="/create/closing-time"
     >
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>

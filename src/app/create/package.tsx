@@ -242,10 +242,15 @@ function HeroFeatures({
   // On the shortest phones the sheet takes the room these need, and they would
   // slide behind it.
   const { height: screenHeight } = useWindowDimensions();
-  const rowGap = screenHeight < SHORT_SCREEN_HEIGHT ? 0 : 8;
+  // On the shortest phones they also sit in two columns: six lines down the
+  // cover leave the plans no room, three lines do.
+  const short = screenHeight < SHORT_SCREEN_HEIGHT;
+  const rowGap = short ? 2 : 8;
 
   return (
-    <Animated.View style={{ opacity, gap: rowGap }}>
+    <Animated.View
+      style={[{ opacity, rowGap }, short ? { flexDirection: 'row', flexWrap: 'wrap' } : null]}
+    >
       {rows.map((row, index) => {
         // Each row's own window inside the single 0→1 sweep, derived from the
         // published step and fade rather than from a fraction picked by eye —
@@ -262,6 +267,7 @@ function HeroFeatures({
             key={row.key}
             style={[
               S.featureRow,
+              short ? S.featureCell : null,
               {
                 opacity: entrance.interpolate({
                   inputRange: [start, end],
@@ -276,6 +282,8 @@ function HeroFeatures({
               variant="labelLarge"
               style={[S.featureLabel, !row.included && { color: FEATURE_OFF_TEXT }]}
               numberOfLines={1}
+              adjustsFontSizeToFit={short}
+              minimumFontScale={0.85}
             >
               {row.label}
             </AppText>
@@ -355,7 +363,7 @@ export default function PackageScreen() {
     }
   }, [selectedPlan.catalogueKey, draft.planKey, update]);
 
-  const heroHeight = useMemo(() => {
+  const baseHeroHeight = useMemo(() => {
     const preferred = galleryHeroHeight(screenHeight);
     const ceiling = screenHeight - (MIN_SHEET_HEIGHT + insets.bottom);
     return Math.max(Math.min(preferred, ceiling), screenHeight * 0.42);
@@ -475,9 +483,18 @@ export default function PackageScreen() {
   // only thing expressing a minimum and the centre is not quietly a function
   // of padding.
   const identityFieldTop = insets.top + 6 + 38;
-  const identityFieldBottom = heroHeight - SHEET_OVERLAP;
   /** The block never rides up under the back control, however tall it gets. */
   const identityTopLimit = identityFieldTop + spacing.sm;
+  /**
+   * The cover is at least tall enough to hold the block, so the sheet never
+   * rises over the last lines of it. A long name on a short phone used to
+   * put the entitlements under the plans; now the plans give up the height,
+   * which they can, since each card shrinks to its own minimum.
+   */
+  const heroHeight = identityHeight
+    ? Math.max(baseHeroHeight, Math.ceil(identityTopLimit + identityHeight + spacing.base + SHEET_OVERLAP))
+    : baseHeroHeight;
+  const identityFieldBottom = heroHeight - SHEET_OVERLAP;
   const paywallTitleTop = identityHeight
     ? Math.max(
         identityTopLimit,
@@ -1045,6 +1062,7 @@ export default function PackageScreen() {
                 }
                 style={[
                   S.card,
+                  screenHeight < SHORT_SCREEN_HEIGHT && S.cardShort,
                   selected && S.cardSelected,
                   // Room for the badge, which overhangs this card's top edge
                   // and would otherwise sit on the card above it.
@@ -1483,6 +1501,7 @@ const S = StyleSheet.create({
   },
   featureRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   featureLabel: { color: '#FFFFFF', flexShrink: 1 },
+  featureCell: { width: '50%', paddingRight: 8 },
 
   backRow: {
     position: 'absolute',
@@ -1522,6 +1541,8 @@ const S = StyleSheet.create({
     paddingHorizontal: 16,
     backgroundColor: CARD_BG,
   },
+  /** The floor a card shrinks to when a short phone's cover needs the room. */
+  cardShort: { minHeight: 58 },
   cardSelected: { backgroundColor: CARD_BG },
   recommendedBorder: {
     ...StyleSheet.absoluteFill,

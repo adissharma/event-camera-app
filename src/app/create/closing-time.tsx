@@ -32,6 +32,7 @@ export default function ClosingTimeStep() {
       heading={copy.create.closingTimeHeading}
       headingAlign="center"
       scrollable={false}
+      scrollOnOverflow={false}
       editDismissTo={draft.editCelebrationId ? `/celebration/${draft.editCelebrationId}/edit` : undefined}
     >
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>

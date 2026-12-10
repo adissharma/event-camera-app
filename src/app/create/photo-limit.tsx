@@ -6,6 +6,7 @@ import { AppText } from '@/components/ui/text';
 import { spacing } from '@/design';
 import { CreationStepScreen } from '@/features/celebrations/creation/step-screen';
 import { CaptureLimitPreview } from '@/features/celebrations/creation/capture-limit-preview';
+import { useShortStep } from '@/features/celebrations/creation/flow-host';
 import { MOMENT_LIMIT_VALUES, MomentLimit, SteppedSlider } from '@/components/forms/stepped-slider';
 import { useCreationDraft } from '@/features/celebrations/draft/store';
 import { copy } from '@/i18n';
@@ -24,6 +25,7 @@ const LIMIT_COPY: Record<'5' | '10' | '16' | '24' | '36' | 'unlimited', string> 
 
 export default function PhotoLimitStep() {
   const { draft, update } = useCreationDraft();
+  const short = useShortStep();
 
   /*
    * Present only when this step was opened from Manage Event, i.e. the event
@@ -92,10 +94,10 @@ export default function PhotoLimitStep() {
           and left the two reading as unrelated. */}
       <View
         style={{
-          flex: 1,
+          flexGrow: 1,
           justifyContent: 'center',
-          gap: spacing.lg,
-          paddingBottom: spacing.xl,
+          gap: short ? spacing.sm : spacing.lg,
+          paddingBottom: short ? 0 : spacing.xl,
         }}
       >
         <View style={{ alignItems: 'center' }}>
@@ -107,7 +109,7 @@ export default function PhotoLimitStep() {
             {shownLimit === null ? '∞' : shownLimit}
           </AppText>
           <LimitCopy text={limitCopy} />
-          <View style={{ width: '100%', marginTop: spacing.base }}>
+          <View style={{ width: '100%', marginTop: short ? spacing.sm : spacing.base }}>
             <SteppedSlider
               value={sliderLimit}
               onValueChange={selectLimit}

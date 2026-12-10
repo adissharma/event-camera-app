@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { View, Alert, Pressable, StyleSheet, useWindowDimensions } from 'react-native';
+import { View, Alert, Pressable, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
 import { useNavigation, useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -14,7 +14,7 @@ import { CREATION_STEPS, type CreationStep } from '../draft/types';
 import { useCreationDraft } from '../draft/store';
 import { validateStep } from '../draft/validation';
 import { buildEditPatch } from './edit-patch';
-import { useCreationFlowHost } from './flow-host';
+import { useCreationFlowHost, useShortStep } from './flow-host';
 import { STEP_INFO } from './step-info';
 import { StepInfoSheet } from './step-info-sheet';
 import { InfoIcon } from '@/components/ui/icons';
@@ -43,6 +43,13 @@ export interface CreationStepScreenProps {
    * Set false when the step contains its own scrolling list.
    */
   scrollable?: boolean;
+  /**
+   * For a step that is not `scrollable`: whether its body scrolls when it is
+   * taller than the space it has. Off for steps built around their own
+   * vertical list (the date and time wheels), which fit regardless and cannot
+   * sit inside another vertical scroller.
+   */
+  scrollOnOverflow?: boolean;
   /**
    * Floor for the heading's height, in lines.
    *
@@ -98,6 +105,7 @@ export function CreationStepScreen({
   action,
   secondaryAction,
   scrollable = true,
+  scrollOnOverflow = true,
   headingMinLines,
   onSave,
 }: CreationStepScreenProps) {
@@ -107,6 +115,13 @@ export function CreationStepScreen({
   const queryClient = useQueryClient();
   const { draft } = useCreationDraft();
   const { width } = useWindowDimensions();
+  const short = useShortStep();
+  const headingFace = fitDisplayFace({ ...typography.displayLarge, ...(short ? SHORT_HEADING : null) });
+  // Whether the body is taller than the space it has. Only then does it
+  // scroll, so a step that fits keeps its gestures to itself.
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [contentHeight, setContentHeight] = useState(0);
+  const overflows = viewportHeight > 0 && contentHeight > viewportHeight + 1;
   const bodyOffset = useSharedValue(Math.min(width * 0.2, 76));
 
   useEffect(() => {
@@ -207,6 +222,48 @@ export function CreationStepScreen({
     );
   }
 
+  // Inside the overflow scroller the body grows from its content rather than
+  // being squeezed to the viewport: squeezed, a centred step spills over its
+  // own heading instead of giving the scroller anything to scroll.
+  const fill = scrollable ? null : scrollOnOverflow ? { flexGrow: 1 } : { flex: 1 };
+
+  const body = (
+    <Animated.View
+      style={[{ gap: short ? spacing.md : spacing.xl }, fill, bodyStyle]}
+    >
+      <Reveal
+        index={0}
+        style={{
+          gap: short ? spacing.sm : spacing.md,
+          maxWidth: layout.maxReadableWidth,
+          alignSelf: headingAlign === 'center' ? 'center' : undefined,
+        }}
+      >
+        <AppText
+          variant="displayLarge"
+          align={headingAlign}
+          style={[
+            short ? SHORT_HEADING : null,
+            headingMinLines
+              ? { minHeight: (headingFace.lineHeight ?? 41) * headingMinLines }
+              : null,
+          ]}
+        >
+          {heading}
+        </AppText>
+        {supporting ? (
+          <AppText variant="bodyLarge" tone="secondary" align={headingAlign}>
+            {supporting}
+          </AppText>
+        ) : null}
+      </Reveal>
+
+      <Reveal index={1} style={fill ?? undefined}>
+        {children}
+      </Reveal>
+    </Animated.View>
+  );
+
   return (
     <Screen
       scrollable={scrollable}
@@ -215,7 +272,7 @@ export function CreationStepScreen({
       backgroundColor={host?.backgroundColor}
       stickyActionBackgroundColor={host?.backgroundColor}
       fixedHeader={
-        <View style={styles.fixedHeader}>
+        <View style={[styles.fixedHeader, short ? styles.fixedHeaderShort : null]}>
           <View style={styles.headerRow}>
             <View style={styles.headerSide}>
               <Pressable
@@ -277,44 +334,35 @@ export function CreationStepScreen({
         )
       }
     >
-      <View style={[styles.bodyViewport, scrollable ? null : { flex: 1 }]}>
-        <Animated.View
-          style={[{ gap: spacing.xl }, scrollable ? null : { flex: 1 }, bodyStyle]}
+      {scrollable || !scrollOnOverflow ? (
+        <View style={[styles.bodyViewport, scrollable ? null : { flex: 1 }]}>{body}</View>
+      ) : (
+        // A step that lays itself out in the space left over still has to
+        // survive having less of it than it was designed for: a short phone,
+        // or the keyboard. It is centred while it fits and scrolls once it
+        // does not, rather than clipping its heading or its control.
+        <ScrollView
+          style={[styles.bodyViewport, { flex: 1 }]}
+          contentContainerStyle={{ flexGrow: 1 }}
+          scrollEnabled={overflows}
+          bounces={false}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          onLayout={(event) => setViewportHeight(Math.round(event.nativeEvent.layout.height))}
+          onContentSizeChange={(_, height) => setContentHeight(Math.round(height))}
         >
-          <Reveal
-            index={0}
-            style={{
-              gap: spacing.md,
-              maxWidth: layout.maxReadableWidth,
-              alignSelf: headingAlign === 'center' ? 'center' : undefined,
-            }}
-          >
-            <AppText
-              variant="displayLarge"
-              align={headingAlign}
-              style={
-                headingMinLines
-                  ? { minHeight: (fitDisplayFace(typography.displayLarge).lineHeight ?? 41) * headingMinLines }
-                  : undefined
-              }
-            >
-              {heading}
-            </AppText>
-            {supporting ? (
-              <AppText variant="bodyLarge" tone="secondary" align={headingAlign}>
-                {supporting}
-              </AppText>
-            ) : null}
-          </Reveal>
-
-          <Reveal index={1} style={scrollable ? undefined : { flex: 1 }}>
-            {children}
-          </Reveal>
-        </Animated.View>
-      </View>
+          {body}
+        </ScrollView>
+      )}
     </Screen>
   );
 }
+
+/**
+ * The step heading on a short phone. Two lines of the full size take a fifth
+ * of an iPhone SE before anything the step is about.
+ */
+const SHORT_HEADING = { fontSize: 30, lineHeight: 34 };
 
 const styles = StyleSheet.create({
   page: {
@@ -335,6 +383,10 @@ const styles = StyleSheet.create({
   fixedHeader: {
     gap: spacing.xl,
     paddingBottom: spacing.xl,
+  },
+  fixedHeaderShort: {
+    gap: spacing.md,
+    paddingBottom: spacing.md,
   },
   bodyViewport: {
     width: '100%',
