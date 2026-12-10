@@ -145,11 +145,6 @@ body { overflow: visible !important; margin: 0; }
 .sun { position: absolute; border-radius: 50%; background: #fffdf8; box-shadow: 0 0 120px 40px rgba(255, 236, 220, .35); }
 .world { position: absolute; left: 0; top: 0; width: 3840px; height: 1440px; transform-origin: 0 0; will-change: transform; }
 .world-back { z-index: 1; }
-/* Soft focus on the venue while the camera's in on someone. Wide screens only. */
-@media (min-width: 760px) and (min-aspect-ratio: 9/10) and (min-height: 560px) {
-  .story-live .world-back { transition: filter .5s ease-out; }
-  .story-live .stage.in-focus .world-back { filter: blur(3.5px); }
-}
 .world-back img { position: absolute; inset: 0; width: 100%; height: 100%; }
 .world-front { z-index: 3; pointer-events: none; }
 /* Night: multiplied over everything, so white falls to violet and black stays black. */

@@ -812,7 +812,9 @@ export function bootStory(root: HTMLElement): () => void {
     play = null;
     carouselT = t;
     hidePrompt();
-    window.scrollTo({ top: pageTop(t), behavior: 'auto' });
+    // In the carousel the page has two places: the hero at the top, and the card below it.
+    const top = !carousel ? pageTop(t) : t <= 0 ? heroTop() : pageTop(0);
+    if (Math.abs(window.scrollY - top) > 1) window.scrollTo({ top, behavior: 'auto' });
   };
   /** Once a slide has finished, a glowing line teases the next one. It's also a button. */
   let promptTimer: ReturnType<typeof setTimeout> | undefined;

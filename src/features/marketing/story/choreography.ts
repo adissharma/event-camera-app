@@ -955,18 +955,6 @@ export function buildStory(els: Els, group: (name: string) => HTMLElement[], lay
     });
   }
 
-  // While the camera's in on someone, the venue behind them goes soft, like a lens with them in
-  // focus. Wide screens only: on a phone the mock covers most of it, and the blur costs too much.
-  if (spot) {
-    const inFocus: [number, number][] = [[s2.zoom, s3.at], [s3.light, s4.at], [s5.light, s6.at], [s6.light, s7.at], [OVERNIGHT + 0.5, Infinity]];
-    let focused = false;
-    tl.onRender((t) => {
-      const next = inFocus.some(([a, b]) => t >= a && t < b);
-      if (next === focused) return;
-      focused = next;
-      els.stage.classList.toggle('in-focus', next);
-    });
-  }
 
   // The album's the last thing in the story: from here the page just scrolls on to the FAQs.
   const T = revealAt(REVEALED - 1) + 0.6;
