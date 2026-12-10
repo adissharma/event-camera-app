@@ -19,8 +19,12 @@ import { AppText } from '@/components/ui/text';
 import { useMotion } from '@/design';
 
 import {
+  INFINITY_FACE,
+  INFINITY_RUN_FROM,
   OPENING_SPIN_STEPS,
   displayableCount,
+  infinityFaces,
+  infinityRollStart,
   drumFaces,
   fishbowl,
   numeralSizeFor,
@@ -51,6 +55,11 @@ export interface FilmCounterProps {
   position?: SharedValue<number>;
   /** Delay before the opening wind, so it lands after the screen arrives. */
   openingDelayMs?: number;
+  /**
+   * False keeps the wind silent: for a picture of the camera (the creation
+   * preview) whose own control already gives the feedback.
+   */
+  haptics?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -76,8 +85,7 @@ function useSvgId(prefix: string) {
 
 /**
  * The signature exposure counter, built like a real disposable's: numbers
- * printed on a flat strip, with a dot between each, sliding behind a small
- * convex window. The strip itself is flat and moves straight up and down; all
+ * printed on a flat strip, sliding behind a small convex window. The strip itself is flat and moves straight up and down; all
  * the curvature comes from the glass, which magnifies the number under its
  * middle and squeezes, narrows and tips the ones near its rim, fishbowl-style.
  *
@@ -90,30 +98,40 @@ export function FilmCounter({
   hold = false,
   position: externalPosition,
   openingDelayMs = 260,
+  haptics = true,
   style,
 }: FilmCounterProps) {
   const motion = useMotion();
-  const target = typeof value === 'number' ? displayableCount(value) : null;
+  const infinite = value === '∞';
+  // No limit is wound to like a number: ∞ is printed where 100 would be.
+  const target = infinite ? INFINITY_FACE : typeof value === 'number' ? displayableCount(value) : null;
 
   // Start wound back with the numbers hidden, so the first frame drawn is
   // never a number that isn't the count: they appear as the wind begins.
-  const ownPosition = useSharedValue(target === null ? 0 : target + OPENING_SPIN_STEPS);
+  const ownPosition = useSharedValue(
+    target === null ? 0 : infinite ? INFINITY_RUN_FROM : target + OPENING_SPIN_STEPS,
+  );
   const position = externalPosition ?? ownPosition;
   const ready = useSharedValue(0);
   const hasOpened = useRef(false);
   const lastTickAt = useRef(0);
 
-  const faces = useMemo(() => (target === null ? [] : drumFaces(target)), [target]);
-  const numeralSize = numeralSizeFor(target ?? 0, NUMERAL_SIZE);
+  const faces = useMemo(
+    () => (target === null ? [] : infinite ? infinityFaces() : drumFaces(target)),
+    [infinite, target],
+  );
+  const numeralSize = numeralSizeFor(infinite ? INFINITY_FACE - 1 : target ?? 0, NUMERAL_SIZE);
 
   const tick = useCallback(() => {
     const now = Date.now();
     if (now - lastTickAt.current < TICK_INTERVAL_MS) return;
     lastTickAt.current = now;
-    cameraHaptics.tick();
-  }, []);
+    if (haptics) cameraHaptics.tick();
+  }, [haptics]);
 
-  const settle = useCallback(() => cameraHaptics.settle(), []);
+  const settle = useCallback(() => {
+    if (haptics) cameraHaptics.settle();
+  }, [haptics]);
 
   useAnimatedReaction(
     () => Math.round(position.get()),
@@ -141,6 +159,23 @@ export function FilmCounter({
         return;
       }
 
+      if (infinite) {
+        // No limit: the strip spins up, gathering speed through the sixties
+        // and seventies and racing through the nineties, into ∞.
+        position.set(INFINITY_RUN_FROM);
+        ready.set(withDelay(openingDelayMs, withTiming(1, { duration: 120 })));
+        position.set(
+          withDelay(
+            openingDelayMs,
+            withSequence(
+              withTiming(target + 0.1, { duration: 1300, easing: Easing.bezier(0.5, 0, 0.18, 1) }),
+              withSpring(target, { damping: 13, stiffness: 320, mass: 0.7 }, onSettled),
+            ),
+          ),
+        );
+        return;
+      }
+
       // Wind back, then let the mechanism run down onto the real count: fast
       // at first, slowing with inertia, a hair past, and back into the detent.
       position.set(target + OPENING_SPIN_STEPS);
@@ -162,7 +197,7 @@ export function FilmCounter({
 
     if (hold) return;
 
-    const from = rollStart(position.get(), target);
+    const from = infinite ? infinityRollStart(position.get()) : rollStart(position.get(), target);
     if (Math.abs(from - target) < 0.001) return;
 
     if (motion.reduceMotion) {
@@ -179,13 +214,14 @@ export function FilmCounter({
     position.set(
       withSequence(
         withTiming(target + direction * 0.08, {
-          duration: stepDurationMs(from, target),
+          // The run up into ∞ races; a count steps.
+          duration: infinite ? 950 : stepDurationMs(from, target),
           easing: Easing.bezier(0.55, 0, 0.15, 1),
         }),
         withSpring(target, { damping: 15, stiffness: 420, mass: 0.6 }, onSettled),
       ),
     );
-  }, [hold, motion, openingDelayMs, position, ready, settle, target]);
+  }, [hold, infinite, motion, openingDelayMs, position, ready, settle, target]);
 
   const accessibilityLabel =
     value === '∞'
@@ -203,17 +239,19 @@ export function FilmCounter({
       accessibilityLiveRegion="polite"
     >
       <View style={S.strip}>
-        {value === '∞' ? (
-          <View style={[S.slot, S.infinitySlot]}>
-            <AppText style={[S.numeral, S.infinity]} maxFontSizeMultiplier={1}>
-              ∞
-            </AppText>
-          </View>
-        ) : (
-          faces.map((n, i) => (
-            <PrintedNumber key={n} n={n} position={position} ready={ready} size={numeralSize} withDot={i > 0} />
-          ))
-        )}
+        {faces.map((n, i) => (
+          <PrintedNumber key={n} n={n} position={position} ready={ready} size={numeralSize} />
+        ))}
+        {infinite ? (
+          // Printed where 100 would be, above a blank stretch of strip.
+          <PrintedNumber
+            n={INFINITY_FACE}
+            label="∞"
+            position={position}
+            ready={ready}
+            size={NUMERAL_SIZE + 3}
+          />
+        ) : null}
       </View>
 
       <IndexMarks />
@@ -223,39 +261,31 @@ export function FilmCounter({
 }
 
 /**
- * One printed number (and the dot printed just below it), as seen through
- * the bubble: flat on the strip, distorted only by the glass.
+ * One printed number, as seen through the bubble: flat on the strip,
+ * distorted only by the glass. Nothing is printed between the numbers.
  */
 function PrintedNumber({
   n,
+  label,
   position,
   ready,
   size,
-  withDot,
 }: {
   n: number;
+  /** Printed instead of the number at this place on the strip (∞). */
+  label?: string;
   position: SharedValue<number>;
   ready: SharedValue<number>;
   size: number;
-  withDot: boolean;
 }) {
   const numberStyle = useAnimatedStyle(() => lensed((position.get() - n) * PITCH, ready.get(), true));
-  // The dot is printed halfway to the number below.
-  const dotStyle = useAnimatedStyle(() => lensed((position.get() - n + 0.5) * PITCH, ready.get(), false));
 
   return (
-    <>
-      <Animated.View style={[S.slot, numberStyle]}>
-        <AppText style={[S.numeral, { fontSize: size }]} maxFontSizeMultiplier={1}>
-          {n}
-        </AppText>
-      </Animated.View>
-      {withDot ? (
-        <Animated.View style={[S.slot, dotStyle]}>
-          <View style={S.dot} />
-        </Animated.View>
-      ) : null}
-    </>
+    <Animated.View style={[S.slot, numberStyle]}>
+      <AppText style={[S.numeral, { fontSize: size }]} maxFontSizeMultiplier={1}>
+        {label ?? n}
+      </AppText>
+    </Animated.View>
   );
 }
 
@@ -366,9 +396,6 @@ const S = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  infinitySlot: {
-    transform: [{ scale: LENS_MAGNIFICATION }],
-  },
   numeral: {
     fontFamily: 'InstrumentSans_700Bold',
     fontSize: NUMERAL_SIZE,
@@ -378,15 +405,6 @@ const S = StyleSheet.create({
     textAlign: 'center',
     includeFontPadding: false,
     fontVariant: ['tabular-nums'],
-  },
-  infinity: {
-    fontSize: NUMERAL_SIZE + 3,
-  },
-  dot: {
-    width: 3.5,
-    height: 3.5,
-    borderRadius: 1.75,
-    backgroundColor: 'rgba(255, 255, 255, 0.7)',
   },
   bubble: {
     borderRadius: RADIUS,

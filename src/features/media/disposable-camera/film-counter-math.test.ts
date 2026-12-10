@@ -2,6 +2,10 @@ import {
   OPENING_SPIN_STEPS,
   displayableCount,
   drumFaces,
+  INFINITY_FACE,
+  INFINITY_RUN_FROM,
+  infinityFaces,
+  infinityRollStart,
   fishbowl,
   numeralSizeFor,
   rollStart,
@@ -98,5 +102,22 @@ describe('fishbowl', () => {
 
   it('never lets a number cross the rim', () => {
     expect(Math.abs(fishbowl(10_000, reach, magnification).y)).toBeLessThanOrEqual(reach * magnification);
+  });
+});
+
+describe('infinity', () => {
+  it('prints the run below ∞ with a blank stretch just under it', () => {
+    const faces = infinityFaces();
+    expect(faces[0]).toBe(INFINITY_RUN_FROM);
+    expect(faces).not.toContain(INFINITY_FACE);
+    // Nothing printed in the window's reach below ∞ once it settles.
+    expect(faces).not.toContain(INFINITY_FACE - 1);
+    expect(faces).not.toContain(INFINITY_FACE - 2);
+  });
+
+  it('spins up into ∞ from where the strip is, within the printed run', () => {
+    expect(infinityRollStart(16)).toBe(INFINITY_RUN_FROM);
+    expect(infinityRollStart(80)).toBe(80);
+    expect(infinityRollStart(140)).toBe(INFINITY_FACE);
   });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import Svg, { Circle } from 'react-native-svg';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 
 import { cameraHaptics } from './haptics';
@@ -23,8 +23,8 @@ export interface ShutterButtonProps {
   onHoldStart?: () => void;
   /** Released after a hold: stop recording. */
   onHoldEnd?: () => void;
-  /** What the face shows: a plus to take a photo, a dot for a recorder. */
-  glyph: 'plus' | 'record';
+  /** What the face shows: a camera to take a photo, a dot for a recorder. */
+  glyph: 'camera' | 'record';
   recording: boolean;
   /** 0–1 through the longest take allowed; drawn round the seat while recording. */
   recordingProgress?: number;
@@ -119,18 +119,29 @@ export function ShutterButton({
         ) : glyph === 'record' ? (
           <View style={S.dot} />
         ) : (
-          <View style={S.plus}>
-            <View style={S.plusBar} />
-            <View style={[S.plusBar, S.plusBarVertical]} />
-          </View>
+          <CameraGlyph />
         )}
       </RaisedDisc>
     </Pressable>
   );
 }
 
-const PLUS = 46;
-const PLUS_WEIGHT = 6;
+const CAMERA_GLYPH = 56;
+
+/** A little camera: body, viewfinder hump and lens, drawn in one weight. */
+function CameraGlyph() {
+  return (
+    <Svg width={CAMERA_GLYPH} height={CAMERA_GLYPH} viewBox="0 0 48 48" fill="none">
+      <Path
+        d="M10 14h4.6l3-4.4A3 3 0 0 1 20.1 8.3h7.8a3 3 0 0 1 2.5 1.3l3 4.4H38a5 5 0 0 1 5 5v16.4a5 5 0 0 1-5 5H10a5 5 0 0 1-5-5V19a5 5 0 0 1 5-5z"
+        stroke={shutter.record}
+        strokeWidth={3.6}
+        strokeLinejoin="round"
+      />
+      <Circle cx={24} cy={26.8} r={7.4} stroke={shutter.record} strokeWidth={3.6} />
+    </Svg>
+  );
+}
 
 const S = StyleSheet.create({
   seat: {
@@ -153,23 +164,6 @@ const S = StyleSheet.create({
   },
   discDisabled: {
     opacity: 0.45,
-  },
-  plus: {
-    width: PLUS,
-    height: PLUS,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  plusBar: {
-    position: 'absolute',
-    width: PLUS,
-    height: PLUS_WEIGHT,
-    borderRadius: PLUS_WEIGHT / 2,
-    backgroundColor: shutter.record,
-  },
-  plusBarVertical: {
-    width: PLUS_WEIGHT,
-    height: PLUS,
   },
   dot: {
     width: 34,
