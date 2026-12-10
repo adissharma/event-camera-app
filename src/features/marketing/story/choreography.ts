@@ -1,6 +1,7 @@
 import { CAST, DAWN_X, FIGURES, LATE, PLACES, SUN, SUN_DOWN, WORLD, figure, figureSize } from './world';
 import { DEMO_EVENT, SWIRL } from './content';
 import { Timeline, type Pose } from './timeline';
+import { counterFaces, rib } from './film-counter';
 
 /**
  * The whole page's motion, in one timeline. See docs/story-site/03-motion-storyboard.md.
@@ -49,6 +50,8 @@ export interface Story {
   heroCam: { cx: number; cy: number; vh: number };
   /** The moment each scene's still is captured at, for the linear page. */
   stills: Record<string, number>;
+  /** Guests join's opening frame: the phone on its home screen, just before the tap. */
+  firstFrame: number;
 }
 
 const PHONE = { w: 392, h: 850 };
@@ -224,21 +227,36 @@ export function buildStory(els: Els, group: (name: string) => HTMLElement[], lay
   };
 
   /**
-   * The real counter's number, as the app sets it: it doesn't slide, it just changes.
+   * The film counter, as the app winds it: the strip rolls each number up behind the
+   * glass, and the wind wheel on the top plate turns with it.
    */
   const counts: [number, number][] = [];
   const setCount = (value: number, at: number) => counts.push([at, value]);
-  let countShown = -1;
+  const WIND = 0.12;
+  const camFaces = group('camFace');
+  const camRibs = group('camRib');
+  let filmShown = DEMO_EVENT.shots;
   tl.onRender((t) => {
-    let value = DEMO_EVENT.shots;
+    let film = DEMO_EVENT.shots;
+    let last = film;
     for (const [at, n] of counts) {
       if (t < at) break;
-      value = n;
+      film += (n - last) * (1 - (1 - clamp01((t - at) / WIND)) ** 3);
+      last = n;
     }
-    if (value !== countShown) {
-      countShown = value;
-      els.camCountN.textContent = String(value);
-    }
+    if (film === filmShown) return;
+    filmShown = film;
+    counterFaces(film).forEach((face, i) => {
+      const el = camFaces[i];
+      if (el.textContent !== face.label) el.textContent = face.label;
+      el.style.transform = face.transform;
+      el.style.opacity = String(face.opacity);
+    });
+    camRibs.forEach((el, i) => {
+      const look = rib(i, film);
+      el.style.transform = look.transform;
+      el.style.opacity = String(look.opacity);
+    });
   });
 
   // ---- everyone in place, in the last of the sun
@@ -261,7 +279,8 @@ export function buildStory(els: Els, group: (name: string) => HTMLElement[], lay
   tl.start(screen('home'), { opacity: 1 });
   tl.start(screen('party'), { x: 0, y: 0, scale: 1, opacity: 1 });
   tl.start(els.sun, { x: 0, y: 0 });
-  tl.start(els.festoonGlow, { glow: 0 });
+  // The festoon's already lit on the landing page, and stays on all night.
+  tl.start(els.festoonGlow, { glow: 1 });
   tl.start(els.dim, { opacity: 0 });
   tl.start(els.dawn, { opacity: 0 });
   tl.start(els.copyShade, { opacity: 0 });
@@ -331,8 +350,6 @@ export function buildStory(els: Els, group: (name: string) => HTMLElement[], lay
   const s2 = section('s2', 0.2, undefined, FROM_HERO);
   tl.to(els.phone, { opacity: 0 }, L.carousel ? 0.5 : 0.32, L.carousel ? 0.08 : 0.16, 'none');
   if (!short) camTo(closer(L, m ? PLACES.entrance.x + 120 : PLACES.entrance.x), s2.zoom);
-  // The festoon lights come on as the guests arrive, and stay on all night.
-  tl.to(els.festoonGlow, { glow: 1 }, s2.at + 0.1, 0.6, 'none');
   // The room falls away, and the invitation and the phone have the stage.
   if (spot) tl.to(night, { v: 0.74 }, s2.zoom, ZOOM_FOR, 'inOut');
   const anchor = phonePose(L, 'anchor');
@@ -632,12 +649,11 @@ export function buildStory(els: Els, group: (name: string) => HTMLElement[], lay
 
   const tiles = group('dareTile');
   const slides = group('dareSlide');
-  const camTitles = group('dareCamTitle');
   const shots = group('dareShot');
   const bars = group('dareBar');
   const darePrints = group('darePrint').slice(0, 2);
   const dareCta = group('dareCta')[0];
-  hidden(els.dareViewer, els.dareCam, els.dareFlash, ...slides, ...camTitles, ...shots, ...bars);
+  hidden(els.dareViewer, els.dareCam, els.dareFlash, ...slides, ...shots, ...bars);
   const tile = inPhone(tiles[0], els.screen);
   // The rest of the screen is dimmed already, so there's no missing what the challenges are. Then the tap.
   els.dareFocus.style.top = `${tile.y - 10}px`;
@@ -660,11 +676,10 @@ export function buildStory(els: Els, group: (name: string) => HTMLElement[], lay
     tl.set(bars[i], { opacity: 1 }, t);
     tap(cta.x + cta.w / 2, cta.y + cta.h / 2, t + 0.55);
     tl.set(els.dareCam, { opacity: 1 }, t + 0.8);
-    tl.set(camTitles[i], { opacity: 1 }, t + 0.8);
     tl.set(shots[i], { opacity: 1 }, t + 0.8);
     const fire = t + 1.15;
-    tl.to(els.dareShutter, { scale: 0.82 }, fire - 0.1, 0.1, 'out');
-    tl.to(els.dareShutter, { scale: 1 }, fire + 0.1, 0.2, 'out');
+    tl.to(els.dareShutter, { y: 6.8 }, fire - 0.1, 0.1, 'out');
+    tl.to(els.dareShutter, { y: 0 }, fire + 0.1, 0.2, 'out');
     tl.to(els.dareFlash, { opacity: 1 }, fire, 0.05, 'none');
     tl.to(els.dareFlash, { opacity: 0 }, fire + 0.1, 0.4, 'out');
     flashAt(els[`flash:${i + 7}`], crew.x - 70 + i * 140, crew.y - crew.h * 0.75, fire);
@@ -680,7 +695,6 @@ export function buildStory(els: Els, group: (name: string) => HTMLElement[], lay
     tl.to(el, { ...pose, scale: printSize / 300 }, fire + 0.02, 0.5, 'out3');
     if (i === 0) {
       tl.set(els.dareCam, { opacity: 0 }, fire + 0.5);
-      tl.set(camTitles[i], { opacity: 0 }, fire + 0.5);
       tl.set(shots[i], { opacity: 0 }, fire + 0.5);
       tl.set(slides[i], { opacity: 0 }, fire + 0.5);
       // No room to stack them on a phone, so the first makes way.
@@ -739,13 +753,15 @@ export function buildStory(els: Els, group: (name: string) => HTMLElement[], lay
   tl.set(els.camFade, { opacity: 1 }, s7.blank);
   phoneIn(anchor, s7);
 
-  // The push towards the counter, the same move the app's capture-limit step makes. The
-  // pill grows as well, in the phone's own pixels, so it's sharp. Everything else fades.
+  // The push towards the film counter, the same move the app's capture-limit step makes.
+  // On a phone the counter also grows in the phone's own pixels, so it stays sharp
+  // without redrawing the phone at that size. Everything else fades.
   const count = inPhone(els.camCount, els.screen);
-  const countZ = m ? Math.min(2.1, L.w / 270) : Math.min(1.6, L.h / 520);
-  const pillZ = m ? 1.7 : 1.9;
-  const countAt = m ? { x: L.w * 0.24, y: L.vis * 0.62 } : { x: L.w * 0.62, y: L.h * 0.62 };
-  const countMid = { x: count.x + (count.w * pillZ) / 2, y: count.y + count.h - (count.h * pillZ) / 2 };
+  const countTall = m ? Math.min(L.vis * 0.3, 230) : Math.min(1.6, L.h / 520) * count.h;
+  const pillZ = m ? 1.6 : 1;
+  const countZ = countTall / count.h / pillZ;
+  const countAt = m ? { x: L.w * 0.5, y: L.vis * 0.62 } : { x: L.w * 0.62, y: L.h * 0.62 };
+  const countMid = { x: count.x + count.w / 2, y: count.y + count.h / 2 };
   const countPose = {
     x: countAt.x - countMid.x * countZ,
     y: countAt.y - countMid.y * countZ,
@@ -758,6 +774,9 @@ export function buildStory(els: Els, group: (name: string) => HTMLElement[], lay
     tl.start(el, { opacity: 1 });
     tl.to(el, { opacity: 0.14 }, s7.ready, 0.5, 'none');
   }
+  // The viewfinder stays a little brighter, so the shots' flashes still show in it.
+  tl.start(els.camVf, { opacity: 1 });
+  tl.to(els.camVf, { opacity: 0.3 }, s7.ready, 0.5, 'none');
 
   // Down to the last shot: slowly, then faster and faster, with the flashes dying away
   // early so it never strobes.
@@ -767,8 +786,9 @@ export function buildStory(els: Els, group: (name: string) => HTMLElement[], lay
   for (let k = 0; k < roll; k++) {
     const t = shotsFrom + shotsFor * (k / roll) ** 0.6;
     if (k < 5) {
-      tl.to(shutter, { scale: 0.82 }, t - 0.08, 0.08, 'out');
-      tl.to(shutter, { scale: 1 }, t + 0.03, 0.06, 'out');
+      // The face presses down onto its extrusion, as the app's does.
+      tl.to(shutter, { y: 6.8 }, t - 0.08, 0.08, 'out');
+      tl.to(shutter, { y: 0 }, t + 0.03, 0.06, 'out');
     }
     if (k < 3) {
       tl.to(els.camFlash, { opacity: 0.8 - k * 0.2 }, t, 0.03, 'none');
@@ -962,5 +982,5 @@ export function buildStory(els: Els, group: (name: string) => HTMLElement[], lay
     s8: T - 0.3,
   };
 
-  return { tl, T, labels, stops: [0, ...slideChanges, T], cam, figureLights, night, heroCam: home, stills };
+  return { tl, T, labels, stops: [0, ...slideChanges, T], cam, figureLights, night, heroCam: home, stills, firstFrame: s2.ready };
 }

@@ -23,11 +23,11 @@ const OUT = 'public/story/art';
 const PAPER = [255, 251, 246];
 const INK = [10, 9, 12];
 /**
- * The venue sits back from the people: its finest carving smoothed away and its two tones a
- * little softer, so a guest in pure black and white never gets lost in the floor behind them.
+ * The venue sits back from the people: its finest carving smoothed away and its paper a little
+ * softer. Its ink is the same black as theirs, so the terrace reads as one print with them.
  */
 const ROOM_PAPER = [238, 233, 236];
-const ROOM_INK = [40, 32, 58];
+const ROOM_INK = INK;
 const ROOM_SMOOTH = 5;
 /** The floor in front of the tables, where only the big shapes matter: smoothed much harder. */
 const FLOOR_FROM = 1110;
