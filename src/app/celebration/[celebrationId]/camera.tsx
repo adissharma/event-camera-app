@@ -95,6 +95,7 @@ import { generateVideoThumbnail } from '@/features/media/video-thumbnail';
 import { AudioWaveform } from '@/features/celebrations/audio-waveform';
 import { AudioWaveformPlayer } from '@/features/celebrations/audio-playback';
 import { AudioCapture, type AudioCaptureResult } from '@/features/celebrations/audio-capture';
+import { DEMO_MODE } from '@/features/demo/demo-mode';
 let CameraView: any = null;
 let hasNativeCamera = false;
 
@@ -1197,11 +1198,14 @@ export default function CameraScreen() {
     // referenced from here on; `preview` is kept only to know whether
     // compression produced a distinct file worth cleaning up afterwards.
     let effectivePreview = preview;
+    // Demo mode records into the example album, which has nowhere to upload
+    // to: the message is kept on the device, as the offline path does.
+    const keepLocally = DEMO_MODE && Boolean(detail?.isSample);
     // Saved with the media row rather than only logged locally. A real-device
     // test can therefore distinguish a successful transcode from an
     // intentional/failure fallback after the recording has left the device.
     let videoCompressionMetadata: Record<string, unknown> | null = null;
-    if (mediaKind === 'video' && isBackendConfigured && !isWeb) {
+    if (mediaKind === 'video' && isBackendConfigured && !isWeb && !keepLocally) {
       setPostingStage('preparing');
       const compression = await compressVideoForUpload({
         uri: preview.uri,
@@ -1232,7 +1236,7 @@ export default function CameraScreen() {
     // Never blocks the post: a failure just leaves `videoThumbnail` null,
     // and the upload proceeds exactly as it did before this feature.
     let videoThumbnail: { uri: string; mimeType: string } | null = null;
-    if (mediaKind === 'video' && isBackendConfigured) {
+    if (mediaKind === 'video' && isBackendConfigured && !keepLocally) {
       const thumbnail = await generateVideoThumbnail(effectivePreview.uri);
       if (thumbnail) {
         videoThumbnail = { uri: thumbnail.uri, mimeType: thumbnail.mimeType };
@@ -1250,7 +1254,7 @@ export default function CameraScreen() {
     try {
       let postedMediaItemId: string | null = null;
       const postedAt = new Date().toISOString();
-      if (!isBackendConfigured) {
+      if (!isBackendConfigured || keepLocally) {
         const item: PhotoItem = {
           uri: effectivePreview.uri,
           takenBy: firstNameFrom(profile) || 'You',

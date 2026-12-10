@@ -67,6 +67,9 @@ import { isSampleCelebrationId } from '@/features/celebrations/sample-event';
 import { useCoverSource } from '@/features/celebrations/cover-source';
 import { Toast } from '@/components/feedback/toast';
 import { clearDeletedAccountLocalState, deleteMyAccount } from '@/services/account';
+import { DEMO, DEMO_MODE } from '@/features/demo/demo-mode';
+
+const LOGO_REPLAYS_INTRO = DEMO_MODE && DEMO.logoReplaysIntro;
 
 /**
  * Where tapping an event goes. The sample album opens on the wrap-up film a
@@ -829,13 +832,22 @@ export default function HomeScreen() {
         ]}
       >
         {/* Hidden rather than removed on Previous albums, so + keeps its corner. */}
-        <ExpoImage
-          source={require('../../assets/brand/dashboard-logo.png')}
-          style={[styles.dashboardLogo, isOnPreviousAlbums && styles.invisible]}
-          contentFit="contain"
+        {/* In demo mode the logo replays the welcome film, for recordings. */}
+        <Pressable
+          onPress={() => router.push('/intro')}
+          disabled={isOnPreviousAlbums || !LOGO_REPLAYS_INTRO}
           accessible={!isOnPreviousAlbums}
+          accessibilityRole={LOGO_REPLAYS_INTRO ? 'button' : 'image'}
           accessibilityLabel="Stills"
-        />
+          accessibilityHint={LOGO_REPLAYS_INTRO ? 'Plays the welcome film' : undefined}
+          hitSlop={8}
+        >
+          <ExpoImage
+            source={require('../../assets/brand/dashboard-logo.png')}
+            style={[styles.dashboardLogo, isOnPreviousAlbums && styles.invisible]}
+            contentFit="contain"
+          />
+        </Pressable>
 
         {/*
           Profile and Create, in the corner the header's `space-between` puts

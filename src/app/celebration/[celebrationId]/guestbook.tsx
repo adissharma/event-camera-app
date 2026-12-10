@@ -58,6 +58,7 @@ import { GUESTBOOK_GRADIENT } from '@/features/celebrations/challenge-gradients'
 import { useIsEventHost } from '@/features/entitlements/use-event-role';
 import { isSampleCelebrationId } from '@/features/celebrations/sample-event';
 import { resolveSignedUrls } from '@/features/media/signed-url-cache';
+import { DEMO, DEMO_MODE } from '@/features/demo/demo-mode';
 
 type ResolvedMessage = GuestbookMessageRecord & { signedUrl: string };
 
@@ -181,6 +182,9 @@ function GuestbookScreenContent() {
 
   const isHost = (detail?.viewerRole ?? 'guest') === 'host';
   const isSample = isSampleCelebrationId(String(celebrationId));
+  // Demo mode lets the example's Guestbook be recorded into, as a guest's.
+  const isSampleRecordable = isSample && DEMO_MODE && DEMO.sample.guestbookRecording;
+  const isSampleShowcase = isSample && !isSampleRecordable;
   const messagesOpen = isSample || entitlements.has('guestbookMessages');
   const featureSwitches = useEventFeatureSwitches(String(celebrationId));
 
@@ -283,7 +287,7 @@ function GuestbookScreenContent() {
   const canDeleteActive =
     Boolean(activeMessage) && (isHost || Boolean(guestMeta?.guestToken));
 
-  const description = isSample
+  const description = isSampleShowcase
     ? 'Little video messages from guests, just for the host.'
     : messagesOpen
     ? payload?.guestbook.instructions?.trim() || GUESTBOOK_DEFAULT_INSTRUCTIONS
@@ -294,7 +298,7 @@ function GuestbookScreenContent() {
       ? payload.guestbook.instructions.trim()
       : 'Thank you for celebrating with us.';
 
-  const footnote = isSample
+  const footnote = isSampleShowcase
     ? 'On your own events, messages will appear here.'
     : !messagesOpen
     ? undefined
@@ -382,7 +386,9 @@ function GuestbookScreenContent() {
             // Guests record only where the package lets them; a host whose
             // package does not is shown the way to it instead.
             cta={
-              isSample || entitlements.isLoading
+              isSampleRecordable
+                ? { label: 'Leave a message', onPress: openRecorder }
+                : isSample || entitlements.isLoading
                 ? undefined
                 : isHost
                 ? messagesOpen

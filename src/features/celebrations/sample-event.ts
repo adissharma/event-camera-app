@@ -1,4 +1,5 @@
 import { Image } from 'react-native';
+import { DEMO, demo } from '@/features/demo/demo-mode';
 
 /**
  * The example album.
@@ -71,7 +72,8 @@ export function sampleEventEndsAt(now: Date = new Date()): string {
  * likely to be open.
  */
 export function sampleRevealAt(now: Date = new Date()): string {
-  return new Date(now.getTime() + 2.5 * 24 * 60 * 60 * 1000).toISOString();
+  const minutes = demo(DEMO.sample.revealInMinutes, null) ?? 2.5 * 24 * 60;
+  return new Date(now.getTime() + minutes * 60 * 1000).toISOString();
 }
 
 /**
@@ -81,7 +83,7 @@ export function sampleRevealAt(now: Date = new Date()): string {
  * fixed: it is derived from `SAMPLE_PHOTOS` below, so the gallery can never
  * claim more moments than it can show.
  */
-export const SAMPLE_GUESTS_JOINED = 56;
+export const SAMPLE_GUESTS_JOINED = demo(DEMO.sample.guestsJoined, 56);
 
 
 /**
@@ -173,7 +175,7 @@ const GUEST_NAMES = [
  * Raising it fills the album out with repeats of them under other guests'
  * names (124 was used for the marketing video); the app ships without.
  */
-const SAMPLE_PHOTO_TOTAL = 1 + ORIGINALS.length;
+const SAMPLE_PHOTO_TOTAL = demo(DEMO.sample.photoTotal, 1 + ORIGINALS.length);
 
 /**
  * The reception after Dan's lead photo, in the order it happened.
@@ -220,7 +222,7 @@ export const SAMPLE_PHOTOS: readonly SampleMedia[] = [
  * The photo count the example album shows. Was set higher for the marketing
  * video; back to what the album can actually show now that has been shot.
  */
-export const SAMPLE_DISPLAYED_PHOTO_COUNT = SAMPLE_PHOTOS.length;
+export const SAMPLE_DISPLAYED_PHOTO_COUNT = demo(DEMO.sample.displayedPhotoCount, SAMPLE_PHOTOS.length);
 
 
 export const SAMPLE_COVER = require('../../../assets/sample-event/amelia-and-james-cover.jpg');
@@ -280,7 +282,7 @@ export const SAMPLE_CHALLENGES: readonly SampleChallenge[] = [
 
 export const SAMPLE_EVENT = {
   id: SAMPLE_CELEBRATION_ID,
-  title: 'Amelia and James Wedding Day',
+  title: demo(DEMO.sample.title, 'Amelia and James Wedding Day'),
   celebrationType: 'wedding' as const,
   /** See `sampleEventEndsAt` — always last night. */
   get endsAt() {
